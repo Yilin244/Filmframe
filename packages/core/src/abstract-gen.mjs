@@ -1,14 +1,14 @@
-// 独立离线抽象画引擎（abstract-1.0）：共享原图 OKLab/结构分析底座 + 4 大原创去同质化印刷/画册流派
+// 独立离线半具象艺术画引擎（abstract-2.0）：原图结构轮廓追踪 + 还原度调控（1..5）+ 4 大去同质化印刷/画册流派
 import {createHash} from 'node:crypto'
 import sharp from 'sharp'
-import {createCanvas} from '@napi-rs/canvas'
+import {createCanvas,loadImage} from '@napi-rs/canvas'
 import * as themeMod from './theme.mjs'
 const fontSpec=themeMod.fontSpec||(spec=>spec)
 import {detectSubject} from './art.mjs'
 import {paletteOf} from './palette.mjs'
 import {resolveAbstractRecipe} from './document/abstract-presets.mjs'
 
-export const ABSTRACT_IMPL='abstract-1.0'
+export const ABSTRACT_IMPL='abstract-2.0'
 
 const LINEAR=Array.from({length:256},(_,n)=>n<=10?n/3294.6:((n/255+.055)/1.055)**2.4)
 const clamp01=v=>v<0?0:v>1?1:v
@@ -62,7 +62,7 @@ function oklabToRgb(L,a,b){
 
 const rgbToHex=([r,g,b])=>'#'+Buffer.from([r,g,b]).toString('hex').toUpperCase()
 const hexToRgb=hex=>{const s=hex.replace('#','');return [parseInt(s.slice(0,2),16),parseInt(s.slice(2,4),16),parseInt(s.slice(4,6),16)]}
-const oklabDist=(p,q)=>Math.hypot(0.82*(p[0]-q[0]),p[1]-q[1],p[2]-q[2])
+const oklabDist=(p,q)=>Math.hypot(0.86*(p[0]-q[0]),p[1]-q[1],p[2]-q[2])
 const rgbRgba=(rgb,alpha=1)=>`rgba(${rgb[0]},${rgb[1]},${rgb[2]},${clamp01(alpha).toFixed(4)})`
 
 function colorName([r,g,b],light){
@@ -73,7 +73,6 @@ function colorName([r,g,b],light){
   return tone+' '+hue
 }
 
-// 矿物颜料锚点（石青、赭石、松烟、胡粉、朱磦、石绿）
 const MINERAL_ANCHORS=[
   {name:'azurite',lab:[0.44,-0.04,-0.11]},
   {name:'ochre',lab:[0.64,0.04,0.10]},
@@ -85,14 +84,14 @@ const MINERAL_ANCHORS=[
 
 function harmonizeLab([L,a,b],mode){
   if(mode==='muted'){
-    const L2=clamp(0.24+(L-0.16)*0.72,0.18,0.88)
-    return [L2,a*0.52+0.003,b*0.52+0.007]
+    const L2=clamp(0.22+(L-0.14)*0.76,0.16,0.90)
+    return [L2,a*0.56+0.003,b*0.56+0.006]
   }
   if(mode==='mineral'){
     const C=Math.hypot(a,b)
     if(C<0.022){
       const target=L<0.46?MINERAL_ANCHORS[2].lab:MINERAL_ANCHORS[3].lab
-      return [clamp(L*0.76+target[0]*0.24,0.16,0.92),a*0.55+target[1]*0.45,b*0.55+target[2]*0.45]
+      return [clamp(L*0.78+target[0]*0.22,0.15,0.93),a*0.58+target[1]*0.42,b*0.58+target[2]*0.42]
     }
     let best=MINERAL_ANCHORS[0],bestD=1e9
     for(const m of MINERAL_ANCHORS){
@@ -100,11 +99,10 @@ function harmonizeLab([L,a,b],mode){
       const d=Math.hypot((L-m.lab[0])*0.45,a-m.lab[1],b-m.lab[2])
       if(d<bestD){bestD=d;best=m}
     }
-    const w=0.38
-    return [clamp(L*(1-w*0.55)+best.lab[0]*(w*0.55),0.18,0.90),a*(1-w)+best.lab[1]*w,b*(1-w)+best.lab[2]*w]
+    const w=0.34
+    return [clamp(L*(1-w*0.50)+best.lab[0]*(w*0.50),0.16,0.92),a*(1-w)+best.lab[1]*w,b*(1-w)+best.lab[2]*w]
   }
-  // faithful: 微幅提纯，去暗灰滞重
-  return [clamp(L,0.12,0.94),a*1.07,b*1.07]
+  return [clamp(L,0.10,0.96),a*1.08,b*1.08]
 }
 
 function rng(seed){
@@ -150,7 +148,7 @@ function kuwaharaPass(buf,w,h,kr=4,power=3.6){
     const q=sQ[i11]-sQ[i10]-sQ[i01]+sQ[i00]
     const mr=r/cnt,mg=g/cnt,mb=b/cnt
     const vr=Math.max(0,q/cnt-(mr*mr+mg*mg+mb*mb))
-    const wgt=1/Math.pow(vr+24,power)
+    const wgt=1/Math.pow(vr+22,power)
     return [mr,mg,mb,wgt]
   }
   for(let y=0;y<h;y++){
@@ -200,7 +198,7 @@ function simplifyDP(pts,eps){
   return [pts[0],pts[pts.length-1]]
 }
 
-// Marching Squares 等值线追踪与线段串接（支持闭合环与开放等高线）
+// Marching Squares 等值线追踪与线段串接
 function marchingSquares(field,w,h,threshold){
   const segs=[]
   const interp=(v1,v2)=>Math.abs(v2-v1)<1e-6?0.5:clamp01((threshold-v1)/(v2-v1))
@@ -261,6 +259,151 @@ function marchingSquares(field,w,h,threshold){
   return polylines
 }
 
+// 非极大值抑制（NMS）+ 8 邻域脊线追踪，提取干净的主体结构轮廓折线（Normalized UV 0..1）
+function extractFeatureLines(grad,gxArr,gyArr,gw,gh,fidelity){
+  const gN=gw*gh
+  const nms=new Float32Array(gN)
+  const vals=[]
+  for(let y=1;y<gh-1;y++){
+    for(let x=1;x<gw-1;x++){
+      const i=y*gw+x,g=grad[i]
+      if(g<0.025)continue
+      const ang=Math.atan2(gyArr[i],gxArr[i])
+      const dir=Math.round((ang+Math.PI)/(Math.PI/4))%4
+      let n1=0,n2=0
+      if(dir===0){n1=grad[i-1];n2=grad[i+1]}
+      else if(dir===1){n1=grad[(y-1)*gw+x+1];n2=grad[(y+1)*gw+x-1]}
+      else if(dir===2){n1=grad[(y-1)*gw+x];n2=grad[(y+1)*gw+x]}
+      else{n1=grad[(y-1)*gw+x-1];n2=grad[(y+1)*gw+x+1]}
+      if(g>=n1&&g>=n2){nms[i]=g;vals.push(g)}
+    }
+  }
+  if(!vals.length)return {edgeMap:nms,featureLines:[]}
+  vals.sort((a,b)=>a-b)
+  // 还原度越高，纳入的次级结构线越丰富
+  const qHi=[0.84,0.77,0.68,0.58,0.46][fidelity-1]
+  const qLo=[0.66,0.56,0.44,0.34,0.24][fidelity-1]
+  const hiThr=Math.max(0.04,vals[Math.min(vals.length-1,Math.floor(vals.length*qHi))])
+  const loThr=Math.max(0.022,vals[Math.min(vals.length-1,Math.floor(vals.length*qLo))])
+
+  const edgeMap=new Float32Array(gN)
+  const maxRef=Math.max(0.12,vals[Math.floor(vals.length*0.97)]||0.2)
+  for(let i=0;i<gN;i++)edgeMap[i]=clamp01(nms[i]/maxRef)
+
+  const visited=new Uint8Array(gN)
+  const seeds=[]
+  for(let y=1;y<gh-1;y++)for(let x=1;x<gw-1;x++){
+    const i=y*gw+x
+    if(nms[i]>=hiThr)seeds.push([nms[i],x,y])
+  }
+  seeds.sort((a,b)=>b[0]-a[0])
+
+  const minPts=[6,5,4,3,3][fidelity-1]
+  const dpEps=[0.011,0.0085,0.006,0.0042,0.0028][fidelity-1]
+  const maxLines=[42,70,115,170,240][fidelity-1]
+  const lines=[]
+  const dirs=[[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[1,-1],[-1,1],[1,1]]
+
+  const stepFrom=(sx,sy,prevDx,prevDy)=>{
+    const pts=[]
+    let x=sx,y=sy,pdx=prevDx,pdy=prevDy
+    for(let guard=0;guard<420;guard++){
+      let bestScore=0,bx=-1,by=-1
+      for(const [dx,dy] of dirs){
+        const nx=x+dx,ny=y+dy
+        if(nx<1||nx>=gw-1||ny<1||ny>=gh-1)continue
+        const ni=ny*gw+nx
+        if(visited[ni]||nms[ni]<loThr)continue
+        const align=(pdx||pdy)?(dx*pdx+dy*pdy)/Math.hypot(dx,dy):1
+        if(align<-0.35)continue
+        const sc=nms[ni]*(1+0.35*align)
+        if(sc>bestScore){bestScore=sc;bx=nx;by=ny}
+      }
+      if(bx<0)break
+      visited[by*gw+bx]=1
+      pts.push([(bx+0.5)/gw,(by+0.5)/gh,clamp01(nms[by*gw+bx]/maxRef)])
+      pdx=bx-x;pdy=by-y;x=bx;y=by
+    }
+    return pts
+  }
+
+  for(const [,sx,sy] of seeds){
+    if(lines.length>=maxLines)break
+    const si=sy*gw+sx
+    if(visited[si])continue
+    visited[si]=1
+    const fwd=stepFrom(sx,sy,0,0)
+    const bwd=stepFrom(sx,sy,fwd.length?-(fwd[0][0]*gw-0.5-sx):0,fwd.length?-(fwd[0][1]*gh-0.5-sy):0)
+    const chain=[...bwd.reverse(),[(sx+0.5)/gw,(sy+0.5)/gh,clamp01(nms[si]/maxRef)],...fwd]
+    if(chain.length<minPts)continue
+    const weight=chain.reduce((s,p)=>s+p[2],0)/chain.length
+    const simp=simplifyDP(chain.map(p=>[p[0],p[1]]),dpEps)
+    if(simp.length>=2)lines.push({pts:simp,weight})
+  }
+  return {edgeMap,featureLines:lines}
+}
+
+// 保持原图宽高比例适配目标画心槽，防止横图/竖图变形失真
+function fitArtRect(cw,ch,srcAspect,padFracX=0.06,padFracY=0.06){
+  const maxW=cw*(1-2*padFracX),maxH=ch*(1-2*padFracY)
+  const slotAspect=maxW/Math.max(1,maxH)
+  const targetAspect=clamp(srcAspect,slotAspect*0.62,slotAspect*1.60)
+  let bw,bh
+  if(maxW/maxH>targetAspect){bh=maxH;bw=bh*targetAspect}
+  else{bw=maxW;bh=bw/targetAspect}
+  return {x:(cw-bw)*0.5,y:(ch-bh)*0.5,w:bw,h:bh}
+}
+
+// 最远点 + 明度分位混合初始化 OKLab K-Means 聚类，确保高光/天空/主色/暗部皆不被丢弃
+function clusterOklabGrid(gL,gA,gB,gw,gh,K,seed){
+  const gN=gw*gh
+  const step=Math.max(1,Math.floor(gN/2600))
+  const samples=[]
+  for(let i=0;i<gN;i+=step)samples.push([gL[i],gA[i],gB[i]])
+  if(!samples.length)return {labels:new Uint8Array(gN),centers:Array.from({length:K},()=>[0.5,0,0])}
+
+  const sortedByL=[...samples].sort((p,q)=>p[0]-q[0])
+  const centers=[
+    [...sortedByL[Math.floor(sortedByL.length*0.06)]],
+    [...sortedByL[Math.floor(sortedByL.length*0.94)]]
+  ]
+  while(centers.length<K){
+    let bestPt=samples[0],bestMinD=-1
+    for(let i=0;i<samples.length;i++){
+      const p=samples[i]
+      let minD=1e9
+      for(let c=0;c<centers.length;c++){
+        const d=oklabDist(p,centers[c])
+        if(d<minD)minD=d
+      }
+      // 略微奖励鲜艳色相，防止小面积核心点睛色被吞并
+      const score=minD*(1+0.45*Math.hypot(p[1],p[2]))
+      if(score>bestMinD){bestMinD=score;bestPt=p}
+    }
+    centers.push([...bestPt])
+  }
+
+  const labels=new Uint8Array(gN)
+  const sumL=new Float64Array(K),sumA=new Float64Array(K),sumB=new Float64Array(K),cnt=new Int32Array(K)
+  for(let iter=0;iter<6;iter++){
+    sumL.fill(0);sumA.fill(0);sumB.fill(0);cnt.fill(0)
+    for(let i=0;i<gN;i++){
+      const p=[gL[i],gA[i],gB[i]]
+      let best=0,bestD=1e9
+      for(let k=0;k<K;k++){
+        const d=oklabDist(p,centers[k])
+        if(d<bestD){bestD=d;best=k}
+      }
+      labels[i]=best
+      sumL[best]+=p[0];sumA[best]+=p[1];sumB[best]+=p[2];cnt[best]++
+    }
+    for(let k=0;k<K;k++){
+      if(cnt[k]>0)centers[k]=[sumL[k]/cnt[k],sumA[k]/cnt[k],sumB[k]/cnt[k]]
+    }
+  }
+  return {labels,centers}
+}
+
 // 共享原图分析底座
 async function analyzeSource(imagePath,crop,options){
   const recipe=resolveAbstractRecipe(options)
@@ -268,37 +411,47 @@ async function analyzeSource(imagePath,crop,options){
   let src=sharp(imagePath,{limitInputPixels:false}).autoOrient()
   if(crop)src=src.extract(crop)
   const {data:raw,info:{width:w,height:h}}=await src.removeAlpha().toColourspace('srgb')
-    .resize(380,380,{fit:'inside',withoutEnlargement:true}).raw().toBuffer({resolveWithObject:true})
+    .resize(420,420,{fit:'inside',withoutEnlargement:true}).raw().toBuffer({resolveWithObject:true})
 
   const dimBuf=Buffer.alloc(4)
   dimBuf.writeUInt16LE(w,0);dimBuf.writeUInt16LE(h,2)
   const seed=createHash('sha256').update(raw).update(dimBuf).digest().readUInt32BE(0)
 
-  const kr=Math.max(2,Math.min(6,Math.round(Math.min(w,h)*0.016)))
-  const kuwa=kuwaharaPass(raw,w,h,kr,3.8)
+  // fidelity 1..5 调节 Kuwahara 平滑半径，越高越保真细节
+  const krFrac=[0.022,0.015,0.010,0.0065,0.004][recipe.fidelity-1]
+  const kr=Math.max(2,Math.min(9,Math.round(Math.min(w,h)*krFrac)))
+  const kuwa=kuwaharaPass(raw,w,h,kr,3.6)
 
   const N=w*h
   const L=new Float32Array(N),A=new Float32Array(N),B=new Float32Array(N)
+  const rawL=new Float32Array(N),rawA=new Float32Array(N),rawB=new Float32Array(N)
+  const blendRaw=[0.0,0.10,0.22,0.38,0.58][recipe.fidelity-1]
   for(let i=0;i<N;i++){
-    const [l,a,b]=rgbToOklab(kuwa[i*3],kuwa[i*3+1],kuwa[i*3+2])
-    L[i]=l;A[i]=a;B[i]=b
+    const [kl,ka,kb]=rgbToOklab(kuwa[i*3],kuwa[i*3+1],kuwa[i*3+2])
+    const [rl,ra,rb]=rgbToOklab(raw[i*3],raw[i*3+1],raw[i*3+2])
+    rawL[i]=rl;rawA[i]=ra;rawB[i]=rb
+    L[i]=kl*(1-blendRaw)+rl*blendRaw
+    A[i]=ka*(1-blendRaw)+ra*blendRaw
+    B[i]=kb*(1-blendRaw)+rb*blendRaw
   }
 
-  // 构建归一化结构/亮度标量场 (grid max 160)
-  const gScale=Math.min(1,160/Math.max(w,h))
-  const gw=Math.max(32,Math.round(w*gScale)),gh=Math.max(32,Math.round(h*gScale))
+  // 构建归一化结构网格 (max 240px，兼顾轮廓锐度与速度)
+  const gScale=Math.min(1,240/Math.max(w,h))
+  const gw=Math.max(40,Math.round(w*gScale)),gh=Math.max(40,Math.round(h*gScale))
   const gN=gw*gh
   const gL=new Float32Array(gN),gA=new Float32Array(gN),gB=new Float32Array(gN)
+  const gRawL=new Float32Array(gN),gRawA=new Float32Array(gN),gRawB=new Float32Array(gN)
   for(let gy=0;gy<gh;gy++){
     const sy=Math.min(h-1,Math.floor((gy+.5)*h/gh))
     for(let gx=0;gx<gw;gx++){
       const sx=Math.min(w-1,Math.floor((gx+.5)*w/gw))
       const si=sy*w+sx,gi=gy*gw+gx
       gL[gi]=L[si];gA[gi]=A[si];gB[gi]=B[si]
+      gRawL[gi]=rawL[si];gRawA[gi]=rawA[si];gRawB[gi]=rawB[si]
     }
   }
-  const gLs=blur2D(gL,gw,gh,1),gAs=blur2D(gA,gw,gh,1),gBs=blur2D(gB,gw,gh,1)
-  const grad=new Float32Array(gN),rawField=new Float32Array(gN)
+  const gLs=blur2D(gRawL,gw,gh,1),gAs=blur2D(gRawA,gw,gh,1),gBs=blur2D(gRawB,gw,gh,1)
+  const grad=new Float32Array(gN),gxArr=new Float32Array(gN),gyArr=new Float32Array(gN),rawField=new Float32Array(gN)
   let xxSum=0,xySum=0,yySum=0,wSum=0,cxSum=0,cySum=0
   const mL=gL.reduce((s,v)=>s+v,0)/gN,mA=gA.reduce((s,v)=>s+v,0)/gN,mB=gB.reduce((s,v)=>s+v,0)/gN
   for(let y=0;y<gh;y++){
@@ -306,9 +459,13 @@ async function analyzeSource(imagePath,crop,options){
     for(let x=0;x<gw;x++){
       const xm=x>0?x-1:0,xp=x<gw-1?x+1:gw-1,i=y*gw+x
       const gxL=gLs[y*gw+xp]-gLs[y*gw+xm],gyL=gLs[yp*gw+x]-gLs[ym*gw+x]
-      const g=Math.hypot(gxL,gyL)+1.8*Math.hypot(gAs[y*gw+xp]-gAs[y*gw+xm],gAs[yp*gw+x]-gAs[ym*gw+x])+
-        1.8*Math.hypot(gBs[y*gw+xp]-gBs[y*gw+xm],gBs[yp*gw+x]-gBs[ym*gw+x])
+      const gxA=gAs[y*gw+xp]-gAs[y*gw+xm],gyA=gAs[yp*gw+x]-gAs[ym*gw+x]
+      const gxB=gBs[y*gw+xp]-gBs[y*gw+xm],gyB=gBs[yp*gw+x]-gBs[ym*gw+x]
+      const g=Math.hypot(gxL,gyL)+1.9*Math.hypot(gxA,gyA)+1.9*Math.hypot(gxB,gyB)
       grad[i]=g
+      // 用亮度主导方向角，色彩梯度作补充，防止梯度抵消
+      gxArr[i]=gxL+(gxL>=0?1:-1)*(Math.abs(gxA)+Math.abs(gxB))
+      gyArr[i]=gyL+(gyL>=0?1:-1)*(Math.abs(gyA)+Math.abs(gyB))
       xxSum+=gxL*gxL;xySum+=gxL*gyL;yySum+=gyL*gyL
       const contrast=Math.hypot(gL[i]-mL,2.2*(gA[i]-mA),2.2*(gB[i]-mB))
       const sal=g*1.4+contrast*1.2
@@ -320,6 +477,7 @@ async function analyzeSource(imagePath,crop,options){
   const cx=clamp(cxSum/Math.max(1e-6,wSum),0.18,0.82)
   const cy=clamp(cySum/Math.max(1e-6,wSum),0.18,0.82)
   const domAngle=0.5*Math.atan2(-2*xySum,yySum-xxSum)
+  const {edgeMap,featureLines}=extractFeatureLines(grad,gxArr,gyArr,gw,gh,recipe.fidelity)
 
   const sortedF=Float32Array.from(rawField).sort()
   const fMin=sortedF[Math.floor(gN*0.02)],fMax=sortedF[Math.floor(gN*0.98)]
@@ -332,9 +490,9 @@ async function analyzeSource(imagePath,crop,options){
   }else{
     for(let i=0;i<gN;i++)scalarRaw[i]=clamp01((rawField[i]-fMin)/(fMax-fMin))
   }
-  const scalarField=blur2D(scalarRaw,gw,gh,2)
+  const scalarField=blur2D(scalarRaw,gw,gh,recipe.fidelity>=4?1:2)
 
-  // Viterbi 连续天际线 / 主山脊轮廓提取 + Douglas-Peucker 折线简化
+  // Viterbi 主山脊轮廓提取
   const yLo=Math.max(2,Math.round(gh*0.07)),yHi=Math.min(gh-3,Math.round(gh*0.80))
   const dpCost=new Float32Array(gN),dpPrev=new Int16Array(gN)
   const edgeScore=(x,y)=>{
@@ -365,7 +523,7 @@ async function analyzeSource(imagePath,crop,options){
     skyline[x]=(cyIdx+.5)/gh
     cyIdx=dpPrev[cyIdx*gw+x]
   }
-  const ridgePts=simplifyDP(Array.from(skyline,(v,x)=>[(x+.5)/gw,v]),0.018)
+  const ridgePts=simplifyDP(Array.from(skyline,(v,x)=>[(x+.5)/gw,v]),0.015)
   const sortedSky=Float32Array.from(skyline).sort()
   const hSplit=clamp(sortedSky[Math.floor(gw*0.5)],0.22,0.74)
 
@@ -426,8 +584,10 @@ async function analyzeSource(imagePath,crop,options){
   })
 
   return {
-    w,h,raw,kuwa,L,A,B,gw,gh,gL,gA,gB,scalarField,grad,skyline,ridgePts,
-    hSplit,vSplit,cx,cy,domAngle,seed,semantic6,palette4,aspectRatio:w/h,
+    w,h,raw,kuwa,L,A,B,gw,gh,gL,gA,gB,gRawL,gRawA,gRawB,
+    scalarField,grad,gxArr,gyArr,edgeMap,featureLines,
+    skyline,ridgePts,hSplit,vSplit,cx,cy,domAngle,seed,semantic6,palette4,
+    aspectRatio:w/h,
     paperInk:resolvePaperInk(recipe.paper)
   }
 }
@@ -438,47 +598,57 @@ function resolvePaperInk(paperId){
   return {ink:[29,34,40],muted:[94,101,110],paper:[243,242,238]}
 }
 
-// 采样分析网格某空间区块内的代表色（并做流派/色调调和）
-function sampleZoneRgb(analysis,x0,y0,x1,y1,paletteMode){
+function samplePolygonLab(analysis,polyPts,x0,y0,bw,bh){
   const {gw,gh,gL,gA,gB}=analysis
-  const xa=clamp(Math.floor(x0*gw),0,gw-1),xb=clamp(Math.ceil(x1*gw),xa+1,gw)
-  const ya=clamp(Math.floor(y0*gh),0,gh-1),yb=clamp(Math.ceil(y1*gh),ya+1,gh)
-  let sL=0,sA=0,sB=0,cnt=0
-  for(let y=ya;y<yb;y++)for(let x=xa;x<xb;x++){
-    const i=y*gw+x;sL+=gL[i];sA+=gA[i];sB+=gB[i];cnt++
+  const n=polyPts.length
+  let minU=1,maxU=0,minV=1,maxV=0
+  const uv=polyPts.map(([px,py])=>{
+    const u=clamp01((px-x0)/bw),v=clamp01((py-y0)/bh)
+    if(u<minU)minU=u;if(u>maxU)maxU=u;if(v<minV)minV=v;if(v>maxV)maxV=v
+    return [u,v]
+  })
+  const xa=clamp(Math.floor(minU*gw),0,gw-1),xb=clamp(Math.ceil(maxU*gw),xa+1,gw)
+  const ya=clamp(Math.floor(minV*gh),0,gh-1),yb=clamp(Math.ceil(maxV*gh),ya+1,gh)
+  const inside=(u,v)=>{
+    let hit=false
+    for(let i=0,j=n-1;i<n;j=i++){
+      const xi=uv[i][0],yi=uv[i][1],xj=uv[j][0],yj=uv[j][1]
+      if(((yi>v)!==(yj>v))&&(u<(xj-xi)*(v-yi)/((yj-yi)||1e-9)+xi))hit=!hit
+    }
+    return hit
   }
-  if(!cnt)return oklabToRgb(...analysis.semantic6.primary)
-  return oklabToRgb(...harmonizeLab([sL/cnt,sA/cnt,sB/cnt],paletteMode))
+  let sL=0,sA=0,sB=0,cnt=0
+  for(let gy=ya;gy<yb;gy++){
+    const v=(gy+.5)/gh
+    for(let gx=xa;gx<xb;gx++){
+      const u=(gx+.5)/gw
+      if(!inside(u,v))continue
+      const idx=gy*gw+gx
+      sL+=gL[idx];sA+=gA[idx];sB+=gB[idx];cnt++
+    }
+  }
+  if(!cnt){
+    const cu=clamp(Math.floor(((minU+maxU)*0.5)*gw),0,gw-1)
+    const cv=clamp(Math.floor(((minV+maxV)*0.5)*gh),0,gh-1)
+    const idx=cv*gw+cu
+    return [gL[idx],gA[idx],gB[idx]]
+  }
+  return [sL/cnt,sA/cnt,sB/cnt]
 }
 
-// ---------- 流派 1：woodblock（套色版画 / 丝网印刷 · 非椭圆！）----------
+// ---------- 流派 1：woodblock（半具象套色木刻版画 · 主体墨版轮廓 + 刀刻色面）----------
 function renderWoodblock(analysis,cw,ch,recipe){
-  const {gw,gh,gL,gA,gB,seed,semantic6,paperInk}=analysis
+  const {gw,gh,gL,gA,gB,seed,semantic6,paperInk,featureLines,aspectRatio}=analysis
   const rnd=rng(seed^0x574F4F44)
-  const layersCount=[3,3,4,4,5][recipe.density-1]
+  const layersCount=clamp(Math.round(3+(recipe.density-1)*0.65+(recipe.fidelity-1)*0.85),4,10)
   const gN=gw*gh
 
-  // 用语义色板做确定性初始化，再执行 4 轮 k-means（OKLab + 轻微空间连续性）
-  const seeds=[semantic6.sky,semantic6.mid,semantic6.primary,semantic6.shadow,semantic6.secondary,semantic6.accent].slice(0,layersCount)
-  const centers=seeds.map(c=>[...c])
-  const labels=new Uint8Array(gN)
-  for(let iter=0;iter<4;iter++){
-    const sumL=new Float64Array(layersCount),sumA=new Float64Array(layersCount),sumB=new Float64Array(layersCount),cnt=new Int32Array(layersCount)
-    for(let i=0;i<gN;i++){
-      const p=[gL[i],gA[i],gB[i]]
-      let best=0,bestD=1e9
-      for(let k=0;k<layersCount;k++){
-        const d=oklabDist(p,centers[k])
-        if(d<bestD){bestD=d;best=k}
-      }
-      labels[i]=best;sumL[best]+=p[0];sumA[best]+=p[1];sumB[best]+=p[2];cnt[best]++
-    }
-    for(let k=0;k<layersCount;k++)if(cnt[k]>0)centers[k]=[sumL[k]/cnt[k],sumA[k]/cnt[k],sumB[k]/cnt[k]]
-  }
+  const {labels,centers}=clusterOklabGrid(gL,gA,gB,gw,gh,layersCount,seed)
 
-  // 2 轮空间多数平滑 + 连通域去碎点，凝练版画刀刻大块面
+  // 保形平滑：fidelity 越高保留越多小块轮廓
   let cur=labels
-  for(let pass=0;pass<2;pass++){
+  const smoothPasses=recipe.fidelity<=2?2:recipe.fidelity<=4?1:0
+  for(let pass=0;pass<smoothPasses;pass++){
     const next=new Uint8Array(cur)
     const counts=new Int32Array(layersCount)
     for(let y=1;y<gh-1;y++)for(let x=1;x<gw-1;x++){
@@ -490,8 +660,8 @@ function renderWoodblock(analysis,cw,ch,recipe){
     }
     cur=next
   }
-  // 连通域过滤：清理小碎斑并归并入邻域主流色版
-  const minIsland=Math.max(10,Math.round(gN*0.0045))
+  const minIslandFrac=[0.0042,0.0022,0.0010,0.00045,0.00018][recipe.fidelity-1]
+  const minIsland=Math.max(4,Math.round(gN*minIslandFrac))
   const seen=new Uint8Array(gN),q=new Int32Array(gN),comp=[]
   for(let i=0;i<gN;i++){
     if(seen[i])continue
@@ -515,21 +685,20 @@ function renderWoodblock(analysis,cw,ch,recipe){
     }
   }
 
-  // 按明度从浅到深排列色版，确保浅底先印、深刀后叠
   const order=Array.from({length:layersCount},(_,k)=>k).sort((a,b)=>centers[b][0]-centers[a][0])
   const canvas=createCanvas(cw,ch),ctx=canvas.getContext('2d')
-  const padX=cw*0.075,padY=ch*0.085
-  const bw=cw-2*padX,bh=ch-2*padY
+  const box=fitArtRect(cw,ch,aspectRatio,0.068,0.075)
+  const padX=box.x,padY=box.y,bw=box.w,bh=box.h
 
-  // 构造手工木刻不规则版画画心框（切角 + 刻刀微颤，绝非椭圆或胶囊！）
+  // 手工切角木刻画心裁框
   const carvePts=[]
-  const stepsX=14,stepsY=10
+  const stepsX=16,stepsY=12
   const jitter=(u,v,amp)=>(vnoise(u*9.3,v*9.3,32,seed+19)-0.5)*amp
-  const bevel=Math.min(bw,bh)*0.022
-  for(let i=0;i<=stepsX;i++){const t=i/stepsX;carvePts.push([padX+bevel+t*(bw-2*bevel),padY+jitter(t,0,bh*0.018)])}
-  for(let i=0;i<=stepsY;i++){const t=i/stepsY;carvePts.push([padX+bw+jitter(1,t,bw*0.018),padY+bevel+t*(bh-2*bevel)])}
-  for(let i=stepsX;i>=0;i--){const t=i/stepsX;carvePts.push([padX+bevel+t*(bw-2*bevel),padY+bh+jitter(t,1,bh*0.018)])}
-  for(let i=stepsY;i>=0;i--){const t=i/stepsY;carvePts.push([padX+jitter(0,t,bw*0.018),padY+bevel+t*(bh-2*bevel)])}
+  const bevel=Math.min(bw,bh)*0.018
+  for(let i=0;i<=stepsX;i++){const t=i/stepsX;carvePts.push([padX+bevel+t*(bw-2*bevel),padY+jitter(t,0,bh*0.012)])}
+  for(let i=0;i<=stepsY;i++){const t=i/stepsY;carvePts.push([padX+bw+jitter(1,t,bw*0.012),padY+bevel+t*(bh-2*bevel)])}
+  for(let i=stepsX;i>=0;i--){const t=i/stepsX;carvePts.push([padX+bevel+t*(bw-2*bevel),padY+bh+jitter(t,1,bh*0.012)])}
+  for(let i=stepsY;i>=0;i--){const t=i/stepsY;carvePts.push([padX+jitter(0,t,bw*0.012),padY+bevel+t*(bh-2*bevel)])}
 
   const clipCarvedFrame=c=>{
     c.beginPath()
@@ -539,10 +708,10 @@ function renderWoodblock(analysis,cw,ch,recipe){
     c.clip()
   }
 
-  const dpEps=[2.4,1.9,1.5,1.2,0.9][recipe.density-1]
-  const regShiftBase=Math.min(bw,bh)*0.0032 // ~3.2‰ 经典套印错位露白
+  const dpEps=[2.0,1.4,0.95,0.62,0.40][recipe.fidelity-1]
+  const regShiftBase=Math.min(bw,bh)*([0.0028,0.0020,0.0014,0.0009,0.0005][recipe.fidelity-1])
 
-  // 逐色版从浅至深印制（零边界填充保证每个闭合块轮廓严谨包裹版边）
+  // 逐色版独立印制，避免全铺底 multiply 吃掉暖色亮色
   const pw=gw+2,ph=gh+2
   for(let pIdx=0;pIdx<order.length;pIdx++){
     const k=order[pIdx]
@@ -551,28 +720,24 @@ function renderWoodblock(analysis,cw,ch,recipe){
     for(let y=0;y<gh;y++)for(let x=0;x<gw;x++){
       if(cur[y*gw+x]===k){mask[(y+1)*pw+(x+1)]=1;count++}
     }
-    const polys=pIdx===0?[]
-      :marchingSquares(mask,pw,ph,0.5)
-    if(!polys.length&&pIdx>0)continue
+    if(!count)continue
+    const polys=marchingSquares(mask,pw,ph,0.5)
+    if(!polys.length)continue
 
     const plate=createCanvas(cw,ch),pctx=plate.getContext('2d')
     pctx.save()
     clipCarvedFrame(pctx)
 
-    // 确定性套印微错位 (dx, dy)
     const angle=(pIdx*2.18+(seed%13)*0.45)
-    const dx=pIdx===0?0:Math.cos(angle)*regShiftBase*(0.85+0.3*(pIdx%2))
-    const dy=pIdx===0?0:Math.sin(angle)*regShiftBase*(0.85+0.3*((pIdx+1)%2))
+    const dx=pIdx===0?0:Math.cos(angle)*regShiftBase*(0.8+0.3*(pIdx%2))
+    const dy=pIdx===0?0:Math.sin(angle)*regShiftBase*(0.8+0.3*((pIdx+1)%2))
 
     const harmLab=harmonizeLab(centers[k],recipe.palette)
     const rgb=oklabToRgb(...harmLab)
-    pctx.fillStyle=rgbRgba(rgb,pIdx===0?0.78:0.88)
+    pctx.fillStyle=rgbRgba(rgb,pIdx===0?0.86:0.93)
     pctx.lineJoin='miter'
     pctx.miterLimit=3
 
-    if(pIdx===0){
-      pctx.fillRect(padX-6,padY-6,bw+12,bh+12)
-    }
     for(const poly of polys){
       const simp=simplifyDP(poly,dpEps)
       if(simp.length<3)continue
@@ -587,24 +752,22 @@ function renderWoodblock(analysis,cw,ch,recipe){
       }
       pctx.closePath()
       pctx.fill()
-      // 极克制木刻刀缘微切线增强锐度
       pctx.strokeStyle=rgbRgba(rgb,0.92)
-      pctx.lineWidth=Math.max(0.8,Math.min(bw,bh)*0.0018)
+      pctx.lineWidth=Math.max(0.7,Math.min(bw,bh)*0.0014)
       pctx.stroke()
     }
 
-    // 在中暗色版内刻出木刻/麻胶版方向性刀痕（负压擦白）
+    // 暗部色版刻出方向性木刻刀痕
     if(pIdx>=Math.max(1,order.length-2)){
       pctx.globalCompositeOperation='destination-out'
-      const gougeCount=22+recipe.density*14
+      const gougeCount=18+recipe.density*12
       const gAng=analysis.domAngle*0.45+(pIdx%2===0?0.06:-0.08)
-      pctx.strokeStyle='rgba(0,0,0,0.42)'
+      pctx.strokeStyle='rgba(0,0,0,0.36)'
       pctx.lineCap='butt'
       for(let g=0;g<gougeCount;g++){
         const gx=padX+rnd()*bw,gy=padY+rnd()*bh
-        const len=Math.min(bw,bh)*(0.03+rnd()*0.07)
-        const wid=Math.max(0.9,Math.min(bw,bh)*(0.0015+rnd()*0.0022))
-        pctx.lineWidth=wid
+        const len=Math.min(bw,bh)*(0.025+rnd()*0.055)
+        pctx.lineWidth=Math.max(0.8,Math.min(bw,bh)*(0.0013+rnd()*0.0018))
         pctx.beginPath()
         pctx.moveTo(gx,gy)
         pctx.lineTo(gx+Math.cos(gAng)*len,gy+Math.sin(gAng)*len)
@@ -614,21 +777,45 @@ function renderWoodblock(analysis,cw,ch,recipe){
     }
     pctx.restore()
 
-    // Multiply + 轻微叠透感，呈现 Risograph 套色第三色
     ctx.save()
-    ctx.globalCompositeOperation=pIdx===0?'source-over':'multiply'
-    ctx.globalAlpha=pIdx===0?0.94:0.90
+    ctx.globalCompositeOperation='source-over'
+    ctx.globalAlpha=0.95
     ctx.drawImage(plate,0,0)
     ctx.restore()
   }
 
-  // 给墨迹区域叠加微细版画/纸纤维丝网颗粒（绝不污染外部透明负空间）
+  // 主体木刻墨版（Keyblock）：沿着原图强轮廓刻出刚劲墨线，让原图识别度大幅提升
+  if(featureLines.length){
+    const keyAlpha=[0.32,0.46,0.62,0.74,0.84][recipe.fidelity-1]
+    const keyCol=oklabToRgb(...[Math.min(0.26,semantic6.shadow[0]*0.75),semantic6.shadow[1]*0.5,semantic6.shadow[2]*0.5])
+    const baseW=Math.max(0.85,Math.min(bw,bh)*([0.0022,0.0024,0.0026,0.0024,0.0021][recipe.fidelity-1]))
+    ctx.save()
+    clipCarvedFrame(ctx)
+    ctx.lineCap='round'
+    ctx.lineJoin='round'
+    for(const ln of featureLines){
+      if(ln.pts.length<2)continue
+      ctx.strokeStyle=rgbRgba(keyCol,keyAlpha*clamp(0.55+ln.weight*0.55,0.45,1))
+      ctx.lineWidth=baseW*(0.65+ln.weight*0.65)
+      ctx.beginPath()
+      ctx.moveTo(padX+ln.pts[0][0]*bw,padY+ln.pts[0][1]*bh)
+      for(let i=1;i<ln.pts.length-1;i++){
+        const mx=(ln.pts[i][0]+ln.pts[i+1][0])*0.5,my=(ln.pts[i][1]+ln.pts[i+1][1])*0.5
+        ctx.quadraticCurveTo(padX+ln.pts[i][0]*bw,padY+ln.pts[i][1]*bh,padX+mx*bw,padY+my*bh)
+      }
+      ctx.lineTo(padX+ln.pts.at(-1)[0]*bw,padY+ln.pts.at(-1)[1]*bh)
+      ctx.stroke()
+    }
+    ctx.restore()
+  }
+
+  // 墨迹区叠加轻柔纸纤维与油墨微粒
   const imgData=ctx.getImageData(0,0,cw,ch),px=imgData.data
   for(let y=0;y<ch;y++){
     for(let x=0;x<cw;x++){
       const o=(y*cw+x)*4
       if(px[o+3]<14)continue
-      const fiber=(hash2((x/2)|0,(y/1)|0,seed)-0.5)*14+(vnoise(x*0.08,y*0.26,64,seed+7)-0.5)*10
+      const fiber=(hash2((x/2)|0,(y/1)|0,seed)-0.5)*11+(vnoise(x*0.08,y*0.26,64,seed+7)-0.5)*8
       px[o]=clamp(Math.round(px[o]+fiber),0,255)
       px[o+1]=clamp(Math.round(px[o+1]+fiber),0,255)
       px[o+2]=clamp(Math.round(px[o+2]+fiber),0,255)
@@ -636,170 +823,243 @@ function renderWoodblock(analysis,cw,ch,recipe){
   }
   ctx.putImageData(imgData,0,0)
 
-  // 对角极简套色十字定位微标（印刷厂灵魂细节）
+  // 对角套色十字定位微标
   const mkR=Math.max(3,Math.min(cw,ch)*0.011),inkStr=rgbRgba(paperInk.ink,0.44)
   ctx.strokeStyle=inkStr;ctx.lineWidth=Math.max(0.8,Math.min(cw,ch)*0.0016)
-  for(const [mx,my] of [[padX*0.52,padY*0.55],[cw-padX*0.52,ch-padY*0.55]]){
+  for(const [mx,my] of [[Math.max(mkR+2,padX*0.52),Math.max(mkR+2,padY*0.55)],[Math.min(cw-mkR-2,cw-padX*0.52),Math.min(ch-mkR-2,ch-padY*0.55)]]){
     ctx.beginPath();ctx.arc(mx,my,mkR*0.65,0,Math.PI*2);ctx.stroke()
     ctx.beginPath();ctx.moveTo(mx-mkR,my);ctx.lineTo(mx+mkR,my);ctx.moveTo(mx,my-mkR);ctx.lineTo(mx,my+mkR);ctx.stroke()
   }
   return canvas.toBuffer('image/png')
 }
 
-// ---------- 流派 2：swiss（瑞士画册构成 / 色域几何 · 彻底去具象！）----------
+// ---------- 流派 2：swiss（内容感知瑞士几何多边形构成 · 依山体/建筑边线切分色面）----------
+function clipRectByLine(rx,ry,rw,rh,px,py,nx,ny,keepPositive){
+  const rect=[[rx,ry],[rx+rw,ry],[rx+rw,ry+rh],[rx,ry+rh]]
+  const side=([x,y])=>((x-px)*nx+(y-py)*ny)*(keepPositive?1:-1)
+  const out=[]
+  for(let i=0;i<rect.length;i++){
+    const a=rect[i],b=rect[(i+1)%rect.length]
+    const sa=side(a),sb=side(b)
+    if(sa>=0)out.push(a)
+    if((sa>=0&&sb<0)||(sa<0&&sb>=0)){
+      const t=sa/(sa-sb)
+      out.push([a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1])])
+    }
+  }
+  return out
+}
+
 function renderSwiss(analysis,cw,ch,recipe){
-  const {hSplit,vSplit,cx,cy,domAngle,seed,semantic6,paperInk,aspectRatio,L}=analysis
+  const {gw,gh,gL,gA,gB,grad,gxArr,gyArr,hSplit,vSplit,cx,cy,seed,semantic6,paperInk,aspectRatio,L}=analysis
   const canvas=createCanvas(cw,ch),ctx=canvas.getContext('2d')
-  const padX=cw*0.06,padY=ch*0.07
-  const gx=padX,gy=padY,gw=cw-2*padX,gh=ch-2*padY
-  const flip=seed&1
-  const vx=flip?1-vSplit:vSplit
-  const hy=hSplit
+  const box=fitArtRect(cw,ch,aspectRatio,0.055,0.065)
+  const gx=box.x,gy=box.y,bw=box.w,bh=box.h
 
-  // 瑞士非对称网格：故意保留右上或左下 25%–35% 干净透明负空间
-  const splitX1=gx+gw*clamp(vx*0.52,0.16,0.34)
-  const splitX2=gx+gw*clamp(vx,0.38,0.68)
-  const splitX3=gx+gw*clamp(vx+(1-vx)*0.56,0.72,0.88)
-  const splitY1=gy+gh*clamp(hy*0.62,0.18,0.36)
-  const splitY2=gy+gh*clamp(hy,0.38,0.66)
-  const splitY3=gy+gh*clamp(hy+(1-hy)*0.58,0.72,0.88)
+  // 保留底部极细注释安全余白
+  const footerReserve=Math.max(14,Math.min(ch*0.055,24))
+  const availH=Math.min(bh,ch-gy-footerReserve-2)
+  const rect={x:gx,y:gy,w:bw,h:Math.max(32,availH)}
 
-  const blocks=[
-    // 主构成群（带呼吸缺口）
-    {x:gx,y:gy,w:splitX2-gx-gw*0.015,h:splitY2-gy-gh*0.015,zone:[0,0,vx,hy]},
-    {x:splitX2,y:gy,w:splitX3-splitX2-gw*0.015,h:splitY1-gy,zone:[vx,0,0.82,hy*0.65]},
-    {x:gx,y:splitY2,w:splitX1-gx-gw*0.015,h:splitY3-splitY2,zone:[0,hy,0.35,0.85]},
-    {x:splitX1,y:splitY2,w:splitX3-splitX1-gw*0.015,h:gh-(splitY2-gy),zone:[0.3,hy,0.85,1]},
-    {x:splitX3,y:splitY1+gh*0.03,w:gx+gw-splitX3,h:splitY3-splitY1-gh*0.03,zone:[0.75,0.28,1,0.88]}
-  ]
-
-  // 根据 density 1..5 递进增加精细构成面（5..12 块）
-  const extraBlocks=[
-    {x:splitX2,y:splitY1+gh*0.02,w:splitX3-splitX2-gw*0.015,h:splitY2-splitY1-gh*0.035,zone:[vx,hy*0.6,0.82,hy]},
-    {x:gx,y:splitY3+gh*0.02,w:splitX1-gx-gw*0.015,h:gy+gh-(splitY3+gh*0.02),zone:[0,0.78,0.34,1]},
-    // Josef Albers 嵌套色块
-    {x:gx+gw*0.055,y:gy+gh*0.06,w:(splitX2-gx)*0.54,h:(splitY2-gy)*0.52,color:oklabToRgb(...semantic6.mid),alpha:0.90},
-    {x:splitX3+gw*0.02,y:gy,w:gx+gw-(splitX3+gw*0.02),h:(splitY1-gy)*0.68,color:oklabToRgb(...semantic6.sky),alpha:0.88},
-    {x:splitX1+gw*0.03,y:splitY2+gh*0.055,w:(splitX3-splitX1)*0.48,h:(gy+gh-splitY2)*0.44,color:oklabToRgb(...semantic6.secondary),alpha:0.88},
-    {x:splitX2+gw*0.03,y:splitY3,w:gw*0.18,h:gy+gh-splitY3,color:oklabToRgb(...semantic6.shadow),alpha:0.92},
-    {x:gx+gw*0.12,y:splitY2-gh*0.06,w:gw*0.24,h:gh*0.045,color:oklabToRgb(...semantic6.accent),alpha:0.86}
-  ]
-
-  const totalCount=[5,7,9,10,12][recipe.density-1]
-  const active=[...blocks,...extraBlocks.slice(0,Math.max(0,totalCount-blocks.length))]
-  // 留白通道：仅渲染前 totalCount 个块，且第 1..2 块若全占时略收窄
-  for(const b of active){
-    const rgb=b.color||sampleZoneRgb(analysis,b.zone[0],b.zone[1],b.zone[2],b.zone[3],recipe.palette)
-    ctx.fillStyle=rgbRgba(rgb,b.alpha??0.94)
-    ctx.fillRect(b.x,b.y,Math.max(2,b.w),Math.max(2,b.h))
+  // 统计区域内 OKLab 方差、水平 vs 垂直对比度、以及主边界梯度
+  const statsFor=(u0,v0,u1,v1)=>{
+    const xa=clamp(Math.floor(u0*gw),0,gw-1),xb=clamp(Math.ceil(u1*gw),xa+1,gw)
+    const ya=clamp(Math.floor(v0*gh),0,gh-1),yb=clamp(Math.ceil(v1*gh),ya+1,gh)
+    let sL=0,sA=0,sB=0,qL=0,qA=0,qB=0,cnt=0,peakG=0,gSum=0,wx=0,wy=0,gxS=0,gyS=0
+    for(let y=ya;y<yb;y++)for(let x=xa;x<xb;x++){
+      const i=y*gw+x,l=gL[i],a=gA[i],b=gB[i],g=grad[i]
+      sL+=l;sA+=a;sB+=b;qL+=l*l;qA+=a*a;qB+=b*b;cnt++
+      if(g>peakG)peakG=g
+      gSum+=g
+      const wg=g*g
+      wx+=((x+.5)/gw)*wg;wy+=((y+.5)/gh)*wg
+      // 结构张量主方向对齐（避免正负梯度抵消）
+      const ang=Math.atan2(gyArr[i],gxArr[i])
+      gxS+=Math.cos(ang)*wg;gyS+=Math.sin(ang)*wg
+    }
+    const mL=sL/cnt,mA=sA/cnt,mB=sB/cnt
+    const varLab=(qL/cnt-mL*mL)+2.4*(qA/cnt-mA*mA)+2.4*(qB/cnt-mB*mB)
+    return {
+      lab:[mL,mA,mB],
+      varLab,
+      peakG,
+      meanG:gSum/cnt,
+      edgeCenter:gSum>1e-5?[clamp(wx/Math.max(1e-6,gSum*gSum/cnt),u0,u1),clamp(wy/Math.max(1e-6,gSum*gSum/cnt),v0,v1)]:[(u0+u1)*.5,(v0+v1)*.5],
+      gradDir:Math.hypot(gxS,gyS)>1e-6?Math.atan2(gyS,gxS):0
+    }
   }
 
-  // 沿原图主山脊/结构斜率切出的克制斜切色带（density >= 2）
-  if(recipe.density>=2){
-    const shearSlope=clamp(Math.tan(domAngle)*0.35,-0.28,0.28)||0.14
-    const bandY=gy+gh*clamp(hy+0.04,0.30,0.68)
-    const bandH=gh*(0.032+recipe.density*0.006)
-    const xA=gx+gw*0.18,xB=gx+gw*0.86
-    const dy=(xB-xA)*shearSlope
-    ctx.save()
-    ctx.globalCompositeOperation='multiply'
-    ctx.fillStyle=rgbRgba(oklabToRgb(...semantic6.secondary),0.72)
+  // 自适应 BSP 剖分（依据原图密度与还原度，天空/平静区保持简洁大块，主体区精准细分）
+  const initCols=clamp(Math.round(3+recipe.density*0.7+recipe.fidelity*0.5),4,8)
+  const initRows=clamp(Math.round(initCols/Math.max(0.55,Math.min(1.8,aspectRatio))),3,7)
+  const maxDepth=[1,2,2,3,4][recipe.fidelity-1]
+  const varThresh=[0.014,0.0085,0.0048,0.0028,0.0015][recipe.fidelity-1]
+  const minSpan=1/([8,11,15,20,26][recipe.fidelity-1])
+
+  const leaves=[]
+  const splitNode=(u0,v0,u1,v1,depth)=>{
+    const du=u1-u0,dv=v1-v0
+    const st=statsFor(u0,v0,u1,v1)
+    if(depth>=maxDepth||(du<minSpan&&dv<minSpan)||st.varLab<varThresh){
+      leaves.push({u0,v0,u1,v1,st})
+      return
+    }
+    // 比较左右两半与上下两半差异，决定竖切还是横切（遵循瑞士黄金比例微调）
+    const midU=(u0+u1)*0.5,midV=(v0+v1)*0.5
+    const left=statsFor(u0,v0,midU,v1),right=statsFor(midU,v0,u1,v1)
+    const top=statsFor(u0,v0,u1,midV),bot=statsFor(u0,midV,u1,v1)
+    const dH=oklabDist(left.lab,right.lab),dV=oklabDist(top.lab,bot.lab)
+    const preferX=du>=minSpan&&(dv<minSpan||(dH*1.12>=dV&&du/Math.max(1e-4,dv)>0.55))
+    if(preferX){
+      const cut=clamp(u0+du*(0.42+0.16*hash2(Math.round(u0*100),depth,seed)),u0+du*0.32,u1-du*0.32)
+      splitNode(u0,v0,cut,v1,depth+1)
+      splitNode(cut,v0,u1,v1,depth+1)
+    }else if(dv>=minSpan){
+      const cut=clamp(v0+dv*(0.42+0.16*hash2(depth,Math.round(v0*100),seed)),v0+dv*0.32,v1-dv*0.32)
+      splitNode(u0,v0,u1,cut,depth+1)
+      splitNode(u0,cut,u1,v1,depth+1)
+    }else{
+      leaves.push({u0,v0,u1,v1,st})
+    }
+  }
+
+  for(let r=0;r<initRows;r++){
+    const v0=r/initRows,v1=(r+1)/initRows
+    for(let c=0;c<initCols;c++){
+      const u0=c/initCols,u1=(c+1)/initCols
+      splitNode(u0,v0,u1,v1,0)
+    }
+  }
+
+  // 在干净的现代呼吸网格间距内绘制几何面 & 强边缘斜切双多边形
+  const gutter=Math.max(0.8,Math.min(rect.w,rect.h)*([0.0055,0.0042,0.0032,0.0022,0.0014][recipe.fidelity-1]))
+  const diagThresh=[0.11,0.085,0.062,0.048,0.036][recipe.fidelity-1]
+
+  const fillPoly=(pts,lab,alpha=0.95)=>{
+    if(pts.length<3)return
+    const rgb=oklabToRgb(...harmonizeLab(lab,recipe.palette))
+    ctx.fillStyle=rgbRgba(rgb,alpha)
     ctx.beginPath()
-    ctx.moveTo(xA,bandY);ctx.lineTo(xB,bandY+dy)
-    ctx.lineTo(xB,bandY+dy+bandH);ctx.lineTo(xA,bandY+bandH)
-    ctx.closePath();ctx.fill()
-    ctx.restore()
+    ctx.moveTo(pts[0][0],pts[0][1])
+    for(let i=1;i<pts.length;i++)ctx.lineTo(pts[i][0],pts[i][1])
+    ctx.closePath()
+    ctx.fill()
   }
 
-  // 1 个克制几何圆盘/圆弧呼应重心 (cx, cy)
-  const discR=Math.min(gw,gh)*clamp(0.085+recipe.density*0.008,0.08,0.14)
-  const discX=gx+gw*clamp(cx,0.25,0.78),discY=gy+gh*clamp(cy,0.24,0.72)
-  ctx.save()
-  ctx.fillStyle=rgbRgba(oklabToRgb(...semantic6.accent),0.92)
-  ctx.beginPath()
-  if(seed%2===0)ctx.arc(discX,discY,discR,0,Math.PI*2)
-  else ctx.arc(discX,discY,discR,-Math.PI*0.5,Math.PI*0.5)
-  ctx.closePath()
-  ctx.fill()
-  ctx.restore()
+  for(let idx=0;idx<leaves.length;idx++){
+    const lf=leaves[idx]
+    const rx=rect.x+lf.u0*rect.w+gutter*0.5
+    const ry=rect.y+lf.v0*rect.h+gutter*0.5
+    const rw=Math.max(1,(lf.u1-lf.u0)*rect.w-gutter)
+    const rh=Math.max(1,(lf.v1-lf.v0)*rect.h-gutter)
 
-  // 瑞士构造细墨发丝线 + 坐标准星 (0.9–1.5px)
-  const lineW=clamp(Math.min(cw,ch)*0.0022,0.9,2.4)
-  ctx.strokeStyle=rgbRgba(paperInk.ink,0.58)
+    // 低密度时故意留白最角落极少高空单元，形成瑞士海报负空间呼吸感
+    const isOuterCorner=(lf.u0<0.01||lf.u1>0.99)&&(lf.v0<0.01)
+    if(recipe.density<=2&&isOuterCorner&&(idx+(seed&3))%3===0&&lf.st.varLab<0.005)continue
+
+    const {st}=lf
+    const isDiagonal=st.peakG>=diagThresh&&st.varLab>varThresh*0.65
+    if(isDiagonal){
+      const cxP=rect.x+(lf.u0+lf.u1)*0.5*rect.w
+      const cyP=rect.y+(lf.v0+lf.v1)*0.5*rect.h
+      const nx=Math.cos(st.gradDir),ny=Math.sin(st.gradDir)
+      const p1=clipRectByLine(rx,ry,rw,rh,cxP,cyP,nx,ny,true)
+      const p2=clipRectByLine(rx,ry,rw,rh,cxP,cyP,nx,ny,false)
+      if(p1.length>=3&&p2.length>=3){
+        fillPoly(p1,samplePolygonLab(analysis,p1,rect.x,rect.y,rect.w,rect.h),0.96)
+        fillPoly(p2,samplePolygonLab(analysis,p2,rect.x,rect.y,rect.w,rect.h),0.96)
+        continue
+      }
+    }
+    fillPoly([[rx,ry],[rx+rw,ry],[rx+rw,ry+rh],[rx,ry+rh]],st.lab,0.95)
+  }
+
+  // 瑞士构造发丝线与焦点准星（极克制，呼应原图天际线与视觉重心）
+  const lineW=clamp(Math.min(cw,ch)*0.0020,0.8,2.2)
+  const splitY=rect.y+hSplit*rect.h
+  const splitX=rect.x+vSplit*rect.w
+  ctx.strokeStyle=rgbRgba(paperInk.ink,0.48)
   ctx.lineWidth=lineW
   ctx.beginPath()
-  ctx.moveTo(gx-padX*0.3,splitY2);ctx.lineTo(gx+gw+padX*0.3,splitY2)
-  ctx.moveTo(splitX2,gy-padY*0.3);ctx.lineTo(splitX2,gy+gh+padY*0.3)
+  ctx.moveTo(rect.x-rect.w*0.02,splitY);ctx.lineTo(rect.x+rect.w*1.02,splitY)
+  ctx.moveTo(splitX,rect.y-rect.h*0.02);ctx.lineTo(splitX,rect.y+rect.h*1.02)
   ctx.stroke()
 
-  // 精准十字标于焦点圆心/分割交点
-  const cr=Math.max(4,Math.min(cw,ch)*0.015)
+  // 小巧几何焦点准星环（取代大圆盘避免遮挡画面）
+  const focX=rect.x+cx*rect.w,focY=rect.y+cy*rect.h
+  const cr=Math.max(4,Math.min(rect.w,rect.h)*0.022)
+  ctx.strokeStyle=rgbRgba(oklabToRgb(...semantic6.accent),0.88)
+  ctx.lineWidth=Math.max(1.1,lineW*1.1)
+  ctx.beginPath();ctx.arc(focX,focY,cr*0.72,0,Math.PI*2);ctx.stroke()
   ctx.beginPath()
-  ctx.moveTo(splitX2-cr,splitY2);ctx.lineTo(splitX2+cr,splitY2)
-  ctx.moveTo(splitX2,splitY2-cr);ctx.lineTo(splitX2,splitY2+cr)
+  ctx.moveTo(focX-cr*1.15,focY);ctx.lineTo(focX+cr*1.15,focY)
+  ctx.moveTo(focX,focY-cr*1.15);ctx.lineTo(focX,focY+cr*1.15)
   ctx.stroke()
 
-  // 极克制 FFMono 比例数字角标（真实统计）
+  // 底部极简 FFMono 比例角标
   const darkShare=Math.round((L.filter(v=>v<0.45).length/L.length)*100)
-  const fontSize=clamp(Math.round(Math.min(cw,ch)*0.025),9,26)
+  const fontSize=clamp(Math.round(Math.min(cw,ch)*0.024),8,24)
   ctx.font=fontSpec(`${fontSize}px FFMono, FFSans`)
   ctx.fillStyle=rgbRgba(paperInk.ink,0.72)
   ctx.textBaseline='top'
-  ctx.fillText(`1:${aspectRatio.toFixed(2)}  ·  Y ${hy.toFixed(2)}  ·  ${darkShare}%`,gx,gy+gh+padY*0.24)
+  ctx.fillText(`1:${aspectRatio.toFixed(2)}  ·  Y ${hSplit.toFixed(2)}  ·  ${darkShare}%`,rect.x,rect.y+rect.h+Math.max(4,footerReserve*0.22))
   return canvas.toBuffer('image/png')
 }
 
-// ---------- 流派 3：topo（地形等高线 / 博物科考手记）----------
+// ---------- 流派 3：topo（分层设色半具象地形等高线 + 测绘轮廓线）----------
 function renderTopo(analysis,cw,ch,recipe){
-  const {gw,gh,scalarField,ridgePts,semantic6,paperInk}=analysis
+  const {gw,gh,gL,gA,gB,scalarField,ridgePts,featureLines,semantic6,paperInk,aspectRatio}=analysis
   const canvas=createCanvas(cw,ch),ctx=canvas.getContext('2d')
-  const padX=cw*0.075,padY=ch*0.08
-  const mw=cw-2*padX,mh=ch-2*padY
+  const box=fitArtRect(cw,ch,aspectRatio,0.068,0.078)
+  const padX=box.x,padY=box.y,mw=box.w,mh=box.h
   const toX=gx=>padX+(gx/(gw-1))*mw
   const toY=gy=>padY+(gy/(gh-1))*mh
-  const baseLine=clamp(Math.min(cw,ch)*0.0018,0.8,2.2)
+  const baseLine=clamp(Math.min(cw,ch)*0.0017,0.75,2.1)
 
   ctx.save()
   ctx.beginPath()
   ctx.rect(padX,padY,mw,mh)
   ctx.clip()
 
-  // 1. 底层极克制半透明矿物主色晕块（不抢等高线主角；零边界填充确保闭合晕块）
+  // 1. 分层设色半具象色晕底图（5–8 阶 OKLab 区块平涂 + 轻柔边界过渡，精准托出原图山川建筑形态）
+  const tintClusters=clamp(4+recipe.fidelity,5,9)
+  const {labels,centers}=clusterOklabGrid(gL,gA,gB,gw,gh,tintClusters,analysis.seed^0x544F)
+  const hypsoAlpha=[0.32,0.44,0.56,0.68,0.78][recipe.fidelity-1]
   const pw=gw+2,ph=gh+2
-  const strata=[
-    {thresh:0.62,above:true,col:semantic6.sky,alpha:0.20},
-    {thresh:0.42,above:false,col:semantic6.mid,alpha:0.18},
-    {thresh:0.25,above:false,col:semantic6.primary,alpha:0.22}
-  ]
-  for(const st of strata){
-    const bin=new Float32Array(pw*ph)
+  const tintOrder=Array.from({length:tintClusters},(_,k)=>k).sort((a,b)=>centers[b][0]-centers[a][0])
+  for(const k of tintOrder){
+    const mask=new Float32Array(pw*ph)
+    let cnt=0
     for(let y=0;y<gh;y++)for(let x=0;x<gw;x++){
-      const v=scalarField[y*gw+x]
-      if(st.above?v>=st.thresh:v<=st.thresh)bin[(y+1)*pw+(x+1)]=1
+      if(labels[y*gw+x]===k){mask[(y+1)*pw+(x+1)]=1;cnt++}
     }
-    const polys=marchingSquares(bin,pw,ph,0.5)
-    ctx.fillStyle=rgbRgba(oklabToRgb(...st.col),st.alpha)
+    if(cnt<4)continue
+    const polys=marchingSquares(mask,pw,ph,0.5)
+    const rgb=oklabToRgb(...harmonizeLab(centers[k],recipe.palette))
+    ctx.fillStyle=rgbRgba(rgb,hypsoAlpha)
     for(const poly of polys){
-      if(poly.length<6)continue
+      if(poly.length<4)continue
+      const simp=simplifyDP(poly,recipe.fidelity>=4?0.45:0.75)
+      if(simp.length<3)continue
       ctx.beginPath()
-      ctx.moveTo(toX(clamp(poly[0][0]-1,0,gw-1)),toY(clamp(poly[0][1]-1,0,gh-1)))
-      for(let i=1;i<poly.length;i++)ctx.lineTo(toX(clamp(poly[i][0]-1,0,gw-1)),toY(clamp(poly[i][1]-1,0,gh-1)))
+      ctx.moveTo(toX(clamp(simp[0][0]-1,0,gw-1)),toY(clamp(simp[0][1]-1,0,gh-1)))
+      for(let i=1;i<simp.length;i++)ctx.lineTo(toX(clamp(simp[i][0]-1,0,gw-1)),toY(clamp(simp[i][1]-1,0,gh-1)))
       ctx.closePath()
       ctx.fill()
     }
   }
 
-  // 2. 真实 Marching Squares 多级地形等高线簇 (density 1..5 -> 6..18 级)
-  const levelCount=[6,9,12,15,18][recipe.density-1]
+  // 2. 多级地形等高线簇 (density 1..5 -> 7..19 级)
+  const levelCount=[7,10,13,16,19][recipe.density-1]
   const darkInk=oklabToRgb(...semantic6.shadow)
   const midInk=oklabToRgb(...semantic6.primary)
 
   for(let lv=0;lv<levelCount;lv++){
-    const thr=0.08+(lv/(levelCount-1))*0.84
+    const thr=0.07+(lv/(levelCount-1))*0.86
     const lines=marchingSquares(scalarField,gw,gh,thr)
     const isMajor=lv%3===0
-    ctx.strokeStyle=rgbRgba(isMajor?paperInk.ink:midInk,isMajor?0.78:0.44)
-    ctx.lineWidth=isMajor?baseLine*1.85:baseLine*0.92
+    ctx.strokeStyle=rgbRgba(isMajor?paperInk.ink:midInk,isMajor?0.62:0.34)
+    ctx.lineWidth=isMajor?baseLine*1.55:baseLine*0.82
     ctx.lineCap='round'
     ctx.lineJoin='round'
     for(const poly of lines){
@@ -815,11 +1075,26 @@ function renderTopo(analysis,cw,ch,recipe){
     }
   }
 
-  // 3. 突出原图平滑主山脊测绘线 + 内区主峰十字 '+' 标记
+  // 3. 测绘主轮廓线（featureLines，精炼勾出山棱、建筑轮廓、岸线）
+  if(featureLines.length){
+    const featAlpha=[0.28,0.40,0.54,0.66,0.76][recipe.fidelity-1]
+    ctx.strokeStyle=rgbRgba(paperInk.ink,featAlpha)
+    ctx.lineWidth=baseLine*1.25
+    ctx.lineCap='round'
+    for(const ln of featureLines){
+      if(ln.pts.length<2)continue
+      ctx.beginPath()
+      ctx.moveTo(padX+ln.pts[0][0]*mw,padY+ln.pts[0][1]*mh)
+      for(let i=1;i<ln.pts.length;i++)ctx.lineTo(padX+ln.pts[i][0]*mw,padY+ln.pts[i][1]*mh)
+      ctx.stroke()
+    }
+  }
+
+  // 4. Viterbi 主山脊测绘虚线与主峰 '+' 标记
   if(ridgePts.length>=2){
     ctx.strokeStyle=rgbRgba(darkInk,0.72)
-    ctx.lineWidth=baseLine*1.9
-    ctx.setLineDash([baseLine*5.5,baseLine*2.8])
+    ctx.lineWidth=baseLine*1.75
+    ctx.setLineDash([baseLine*5.2,baseLine*2.6])
     ctx.beginPath()
     ctx.moveTo(padX+ridgePts[0][0]*mw,padY+ridgePts[0][1]*mh)
     for(let i=1;i<ridgePts.length-1;i++){
@@ -833,9 +1108,9 @@ function renderTopo(analysis,cw,ch,recipe){
     const innerPeaks=ridgePts.filter(p=>p[0]>=0.14&&p[0]<=0.86&&p[1]>=0.14&&p[1]<=0.82)
     const peak=(innerPeaks.length?innerPeaks:ridgePts).reduce((a,b)=>b[1]<a[1]?b:a,(innerPeaks[0]||ridgePts[0]))
     const px=padX+peak[0]*mw,py=padY+peak[1]*mh
-    const tick=Math.max(4,Math.min(cw,ch)*0.015)
+    const tick=Math.max(4,Math.min(cw,ch)*0.014)
     ctx.strokeStyle=rgbRgba(oklabToRgb(...semantic6.accent),0.95)
-    ctx.lineWidth=baseLine*1.8
+    ctx.lineWidth=baseLine*1.7
     ctx.beginPath()
     ctx.moveTo(px-tick,py);ctx.lineTo(px+tick,py)
     ctx.moveTo(px,py-tick);ctx.lineTo(px,py+tick)
@@ -856,13 +1131,13 @@ function renderTopo(analysis,cw,ch,recipe){
   }
   ctx.restore()
 
-  // 测绘版心内框（干净收束所有边界等高线）
-  ctx.strokeStyle=rgbRgba(paperInk.ink,0.28)
-  ctx.lineWidth=Math.max(0.8,baseLine*0.85)
+  // 测绘版心内框
+  ctx.strokeStyle=rgbRgba(paperInk.ink,0.34)
+  ctx.lineWidth=Math.max(0.8,baseLine*0.9)
   ctx.strokeRect(padX,padY,mw,mh)
 
-  // 4. 科考比例标尺刻度、方位准星与四色索引点
-  const scaleY=padY+mh+padY*0.36
+  // 科考比例标尺、方位准星与四色索引点
+  const scaleY=Math.min(ch-4,padY+mh+Math.max(8,(ch-padY-mh)*0.36))
   const scaleW=mw*0.24
   ctx.strokeStyle=rgbRgba(paperInk.ink,0.58)
   ctx.lineWidth=baseLine*1.1
@@ -874,15 +1149,13 @@ function renderTopo(analysis,cw,ch,recipe){
   }
   ctx.stroke()
 
-  // 右上极简方位准星
-  const rx=padX+mw-padX*0.2,ry=padY*0.5,rr=Math.max(5,Math.min(cw,ch)*0.018)
+  const rx=padX+mw-Math.max(8,padX*0.2),ry=Math.max(8,padY*0.5),rr=Math.max(5,Math.min(cw,ch)*0.017)
   ctx.beginPath()
   ctx.moveTo(rx,ry-rr);ctx.lineTo(rx,ry+rr);ctx.moveTo(rx-rr*0.7,ry);ctx.lineTo(rx+rr*0.7,ry)
   ctx.stroke()
   ctx.beginPath();ctx.moveTo(rx,ry-rr);ctx.lineTo(rx-rr*0.28,ry-rr*0.45);ctx.lineTo(rx+rr*0.28,ry-rr*0.45);ctx.closePath()
   ctx.fillStyle=rgbRgba(paperInk.ink,0.68);ctx.fill()
 
-  // 右下极简四色圆点索引
   const dotR=Math.max(2.5,Math.min(cw,ch)*0.008)
   const dotGap=dotR*3.1
   const dots=[semantic6.shadow,semantic6.primary,semantic6.mid,semantic6.accent]
@@ -895,92 +1168,91 @@ function renderTopo(analysis,cw,ch,recipe){
   return canvas.toBuffer('image/png')
 }
 
-// ---------- 流派 4：mineral（水彩矿石淡彩 / 东方留白 · Backrun 湿边沉积水痕！）----------
-function renderMineral(analysis,cw,ch,recipe){
-  const {gw,gh,gL,gA,gB,semantic6,seed,hSplit,cx,cy,domAngle}=analysis
-  const maxWork=540
+// ---------- 流派 4：mineral（半具象矿石淡彩水彩没骨 + 干笔淡墨勾勒）----------
+async function renderMineralPng(analysis,cw,ch,recipe){
+  const {gw,gh,gL,gA,gB,semantic6,paperInk,seed,featureLines,aspectRatio}=analysis
+  const maxWork=560
   const ws=Math.min(1,maxWork/Math.max(cw,ch))
   const ww=Math.max(96,Math.round(cw*ws)),wh=Math.max(96,Math.round(ch*ws))
+  const box=fitArtRect(ww,wh,aspectRatio,0.065,0.072)
 
-  // 基于原图语义色团空间分布提取 3–5 组核心意象水晕（留出 35%–45% 东方留白呼吸空间）
-  const toneGuard=lab=>(lab[0]>0.83&&Math.hypot(lab[1],lab[2])<0.028)?[0.70,lab[1]-0.012,lab[2]-0.024]:lab
-  const candidates=[
-    {lab:toneGuard(semantic6.sky),biasX:0.44,biasY:clamp(hSplit*0.55,0.22,0.40),rx:0.38,ry:0.20,alpha:0.42,tol:0.13,seedOff:11},
-    {lab:toneGuard(semantic6.primary),biasX:0.46+(cx-0.5)*0.4,biasY:clamp(hSplit+0.16,0.40,0.68),rx:0.40,ry:0.24,alpha:0.54,tol:0.15,seedOff:29},
-    {lab:toneGuard(semantic6.mid),biasX:clamp(1-cx*0.7,0.25,0.75),biasY:0.74,rx:0.34,ry:0.18,alpha:0.48,tol:0.13,seedOff:47},
-    {lab:toneGuard(semantic6.accent),biasX:cx,biasY:cy,rx:0.22,ry:0.16,alpha:0.46,tol:0.12,seedOff:71},
-    {lab:toneGuard(semantic6.secondary),biasX:0.58,biasY:0.52,rx:0.28,ry:0.18,alpha:0.42,tol:0.14,seedOff:93}
-  ]
-  const numWashes=[3,3,4,4,5][recipe.density-1]
-  const washes=candidates.slice(0,numWashes)
+  // 从原图聚类出真实空间水彩层（5..9 层），彻底取代早期椭圆糊团
+  const washCount=clamp(Math.round(4+(recipe.density-1)*0.6+(recipe.fidelity-1)*0.7),4,9)
+  const {labels,centers}=clusterOklabGrid(gL,gA,gB,gw,gh,washCount,seed^0x4D494E)
+  const order=Array.from({length:washCount},(_,k)=>k).sort((a,b)=>centers[b][0]-centers[a][0])
 
-  // 白纸底 Multiply 累加器（再转换回干净透明 PNG RGBA，使重叠矿彩呈现真实透明叠色！）
   const accR=new Float32Array(ww*wh).fill(1)
   const accG=new Float32Array(ww*wh).fill(1)
   const accB=new Float32Array(ww*wh).fill(1)
   const accCov=new Float32Array(ww*wh)
 
-  for(const wDef of washes){
-    // 从原图网格提取该色团的空间亲和掩膜（无椭圆框！真实贴合原图山/水/云轮廓并受非对称留白包络收束）
-    const rawGrid=new Float32Array(gw*gh)
-    let hitCount=0
-    for(let gy=0;gy<gh;gy++)for(let gx=0;gx<gw;gx++){
-      const gi=gy*gw+gx
-      const d=oklabDist([gL[gi],gA[gi],gB[gi]],wDef.lab)
-      const aff=smoothstep(wDef.tol,0.02,d)
-      rawGrid[gi]=aff
-      if(aff>0.35)hitCount++
+  // 有机纸缘呼吸边界包络（在四周 6%–10% 留出自然水痕退晕，不裁成死方框）
+  const edgeEnv=new Float32Array(ww*wh)
+  for(let y=0;y<wh;y++){
+    for(let x=0;x<ww;x++){
+      const u=(x+.5-box.x)/box.w,v=(y+.5-box.y)/box.h
+      if(u<0||u>1||v<0||v>1)continue
+      const dEdge=Math.min(u,1-u,v,1-v)
+      const jitter=(vnoise(u*6.5,v*6.5,32,seed+31)-0.5)*0.075+(vnoise(u*16,v*16,64,seed+41)-0.5)*0.032
+      edgeEnv[y*ww+x]=smoothstep(-0.01,0.085,dEdge+jitter)
     }
-    const useSpatial=hitCount>gw*gh*0.03&&hitCount<gw*gh*0.75
+  }
+
+  // 模糊半径随 fidelity 递减：fidelity=1 晕染飘逸，fidelity=5 轮廓清晰
+  const blurFrac=[0.022,0.015,0.010,0.0065,0.004][recipe.fidelity-1]
+  const blurR=Math.max(2,Math.round(Math.min(ww,wh)*blurFrac))
+  const washAlpha=[0.66,0.74,0.82,0.88,0.92][recipe.fidelity-1]
+
+  for(let idx=0;idx<order.length;idx++){
+    const k=order[idx]
+    const rawLab=centers[k]
+    // 跳过极近纸白的强高光区，让亮雪与云光直接由纸白透气呈现
+    if(rawLab[0]>0.92&&Math.hypot(rawLab[1],rawLab[2])<0.022)continue
 
     const mask=new Float32Array(ww*wh)
-    const ca=Math.cos(domAngle*0.35),sa=Math.sin(domAngle*0.35)
-    const sOff=seed+wDef.seedOff
+    let hit=0
     for(let y=0;y<wh;y++){
-      const v=(y+.5)/wh,gy=Math.min(gh-1,Math.floor(v*gh))
+      const v=(y+.5-box.y)/box.h
+      if(v<0||v>1)continue
+      const gy=clamp(Math.floor(v*gh),0,gh-1)
       for(let x=0;x<ww;x++){
-        const u=(x+.5)/ww
-        // 保持 35%–45% 四周与角落呼吸留白（不贴框）
-        if(u<0.07||u>0.92||v<0.07||v>0.91)continue
-        const gx=Math.min(gw-1,Math.floor(u*gw))
-        const dx=u-wDef.biasX,dy=v-wDef.biasY
-        const rx=(dx*ca+dy*sa)/wDef.rx,ry=(-dx*sa+dy*ca)/wDef.ry
-        const warp=(vnoise(u*4.5,v*4.5,32,sOff)-0.5)*0.54+(vnoise(u*11.5,v*11.5,64,sOff+5)-0.5)*0.24
-        const env=1-smoothstep(0.52,1.12,Math.hypot(rx,ry)+warp)
-        const spatial=useSpatial?rawGrid[gy*gw+gx]:1
-        const val=useSpatial?(spatial*0.72+0.28)*env:env
-        if(val>0.26)mask[y*ww+x]=1
+        const u=(x+.5-box.x)/box.w
+        if(u<0||u>1)continue
+        const gx=clamp(Math.floor(u*gw),0,gw-1)
+        const env=edgeEnv[y*ww+x]
+        if(env<0.15)continue
+        if(labels[gy*gw+gx]===k){mask[y*ww+x]=env;hit++}
       }
     }
-    // 软化有机掩膜并估算距边界内缩距离 d（0..1）
-    const distSoft=blur2D(mask,ww,wh,Math.max(3,Math.round(Math.min(ww,wh)*0.026)))
-    const baseRgb=oklabToRgb(...wDef.lab)
-    // 湿边色素沉积暗化 16%–22%
-    const rimLab=[clamp(wDef.lab[0]*0.78-0.025,0.12,0.84),wDef.lab[1]*1.22,wDef.lab[2]*1.22]
+    if(hit<12)continue
+
+    const distSoft=blur2D(mask,ww,wh,blurR)
+    const harmLab=harmonizeLab(rawLab,recipe.palette)
+    const baseRgb=oklabToRgb(...harmLab)
+    const rimLab=[clamp(harmLab[0]*0.78-0.02,0.10,0.84),harmLab[1]*1.20,harmLab[2]*1.20]
     const rimRgb=oklabToRgb(...rimLab)
+    const sOff=seed+k*37
 
     for(let y=0;y<wh;y++){
       const v=(y+.5)/wh
       for(let x=0;x<ww;x++){
         const i=y*ww+x
+        const env=edgeEnv[y*ww+x]
         const d=distSoft[i]
-        if(d<0.12)continue
+        if(d<0.14)continue
         const u=(x+.5)/ww
-        // 边缘带宽 3–6%（对应 distSoft 在 0.14..0.46 的过渡湿边带）触发 Backrun 色素沉积！
-        const edgeBand=Math.exp(-Math.pow((d-0.28)/0.11,2))
-        // 内部柔和毛细渗化与平滑飞白过渡（绝无方块感！）
-        const gran=(vnoise(u*28,v*28,128,sOff+17)-0.5)*0.16+(hash2(x,y,sOff)-0.5)*0.08
-        const dryNoise=vnoise(u*32,v*14,128,sOff+23)*0.65+vnoise(u*76,v*30,128,sOff+31)*0.35
-        const dryBreak=d<0.40?1-0.52*smoothstep(0.58,0.88,dryNoise)*smoothstep(0.40,0.14,d):1
-        const innerFade=smoothstep(0.12,0.50,d)
-        const pigAlpha=clamp01((wDef.alpha*innerFade*(0.86+gran)+edgeBand*0.28)*dryBreak)
+        // 湿边色素沉积仅在画心内部色层边缘触发，最外缘随 env 自然柔和渐隐进留白
+        const edgeBand=Math.exp(-Math.pow((d-0.30)/0.10,2))*smoothstep(0.18,0.68,env)
+        const gran=(vnoise(u*30,v*30,128,sOff+17)-0.5)*0.12+(hash2(x,y,sOff)-0.5)*0.06
+        const innerFade=smoothstep(0.14,0.48,d)*smoothstep(0.05,0.42,env)
+        const pigAlpha=clamp01((washAlpha*innerFade*(0.90+gran)+edgeBand*0.24))
         if(pigAlpha<0.015)continue
 
-        const rCol=(baseRgb[0]*(1-edgeBand*0.64)+rimRgb[0]*(edgeBand*0.64))/255
-        const gCol=(baseRgb[1]*(1-edgeBand*0.64)+rimRgb[1]*(edgeBand*0.64))/255
-        const bCol=(baseRgb[2]*(1-edgeBand*0.64)+rimRgb[2]*(edgeBand*0.64))/255
+        const wRim=edgeBand*0.58
+        const rCol=(baseRgb[0]*(1-wRim)+rimRgb[0]*wRim)/255
+        const gCol=(baseRgb[1]*(1-wRim)+rimRgb[1]*wRim)/255
+        const bCol=(baseRgb[2]*(1-wRim)+rimRgb[2]*wRim)/255
 
-        // 正片叠底（Multiply）轻盈叠色
         const mR=1-pigAlpha*(1-rCol)
         const mG=1-pigAlpha*(1-gCol)
         const mB=1-pigAlpha*(1-bCol)
@@ -990,7 +1262,6 @@ function renderMineral(analysis,cw,ch,recipe){
     }
   }
 
-  // 把正片叠底后的白底减成透明背景 RGBA，使淡彩通透叠于任何画册纸底！
   const rgba=Buffer.alloc(ww*wh*4)
   for(let i=0;i<ww*wh;i++){
     const a=clamp01(Math.max(accCov[i],1-Math.min(accR[i],accG[i],accB[i])))
@@ -1002,29 +1273,48 @@ function renderMineral(analysis,cw,ch,recipe){
     rgba[i*4+3]=Math.round(a*255)
   }
 
-  // 在高清画布上合成平滑水彩晕层，并点缀极克制矿物颗粒结晶（仅在有墨水区）
-  return {rgba,ww,wh}
-}
-
-async function renderMineralPng(analysis,cw,ch,recipe){
-  const {rgba,ww,wh}=renderMineral(analysis,cw,ch,recipe)
   const scaled=await sharp(rgba,{raw:{width:ww,height:wh,channels:4}})
     .resize(cw,ch,{fit:'fill',kernel:'cubic'}).png().toBuffer()
   const canvas=createCanvas(cw,ch),ctx=canvas.getContext('2d')
-  const {loadImage}=await import('@napi-rs/canvas')
   ctx.drawImage(await loadImage(scaled),0,0,cw,ch)
 
-  // 微细矿物颗粒轻点（限中心有色彩区）
+  // 微细矿物颗粒轻点（限有水彩着墨区）
   const imgData=ctx.getImageData(0,0,cw,ch),px=imgData.data
-  const s=analysis.seed^0x9182
+  const s=seed^0x9182
   for(let y=0;y<ch;y+=2)for(let x=0;x<cw;x+=2){
     const o=(y*cw+x)*4
     if(px[o+3]>42&&hash2(x,y,s)>0.92){
-      const d=16
+      const d=14
       px[o]=Math.max(0,px[o]-d);px[o+1]=Math.max(0,px[o+1]-d);px[o+2]=Math.max(0,px[o+2]-d)
     }
   }
   ctx.putImageData(imgData,0,0)
+
+  // 淡墨勾勒轮廓（钢笔/毛笔淡墨线叠加于没骨水彩之上，极大增强半具象神韵）
+  if(featureLines.length){
+    const fullBox=fitArtRect(cw,ch,aspectRatio,0.065,0.072)
+    const inkCol=oklabToRgb(...[clamp(semantic6.shadow[0]*0.82,0.12,0.34),semantic6.shadow[1]*0.4,semantic6.shadow[2]*0.4])
+    const inkAlpha=[0.24,0.36,0.50,0.64,0.76][recipe.fidelity-1]
+    const inkW=Math.max(0.75,Math.min(fullBox.w,fullBox.h)*([0.0014,0.0016,0.0018,0.0016,0.0015][recipe.fidelity-1]))
+    ctx.save()
+    ctx.lineCap='round'
+    ctx.lineJoin='round'
+    for(const ln of featureLines){
+      if(ln.pts.length<2)continue
+      ctx.strokeStyle=rgbRgba(inkCol,inkAlpha*clamp(0.45+ln.weight*0.65,0.35,1))
+      ctx.lineWidth=inkW*(0.65+ln.weight*0.6)
+      ctx.beginPath()
+      ctx.moveTo(fullBox.x+ln.pts[0][0]*fullBox.w,fullBox.y+ln.pts[0][1]*fullBox.h)
+      for(let i=1;i<ln.pts.length-1;i++){
+        const mx=(ln.pts[i][0]+ln.pts[i+1][0])*0.5,my=(ln.pts[i][1]+ln.pts[i+1][1])*0.5
+        ctx.quadraticCurveTo(fullBox.x+ln.pts[i][0]*fullBox.w,fullBox.y+ln.pts[i][1]*fullBox.h,fullBox.x+mx*fullBox.w,fullBox.y+my*fullBox.h)
+      }
+      ctx.lineTo(fullBox.x+ln.pts.at(-1)[0]*fullBox.w,fullBox.y+ln.pts.at(-1)[1]*fullBox.h)
+      ctx.stroke()
+    }
+    ctx.restore()
+  }
+
   return canvas.toBuffer('image/png')
 }
 
@@ -1056,6 +1346,7 @@ export async function generateAbstractArtwork(imagePath,crop,targetWidth,targetH
       impl:ABSTRACT_IMPL,
       style:recipe.style,
       density:recipe.density,
+      fidelity:recipe.fidelity,
       paletteMode:recipe.palette,
       cx:analysis.cx,
       cy:analysis.cy,

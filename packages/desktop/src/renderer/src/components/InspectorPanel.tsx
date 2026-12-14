@@ -2,10 +2,13 @@ import {
   ART_STYLE_LEVELS,
   ART_EXTEND_LEVELS,
   ART_PAPER_PRESETS,
+  ART_DECOR_MODES,
+  ART_DECOR_IDS,
   resolveArtRecipe,
   ABSTRACT_STYLES,
   ABSTRACT_LAYOUTS,
   ABSTRACT_DENSITY_LEVELS,
+  ABSTRACT_FIDELITY_LEVELS,
   ABSTRACT_PALETTES,
   ABSTRACT_PAPERS,
   resolveAbstractRecipe,
@@ -16,7 +19,7 @@ import {
 } from '@filmframe/core/document'
 import { AbstractStatus, GearPanel } from './GearPanel'
 import { FontStatus, Logos, ResourceDir } from './Resources'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   SlidersHorizontal,
   RotateCcw,
@@ -64,16 +67,19 @@ const fallbackChoices: Record<string, string[]> = {
   flashFit: ['contain', 'cover'],
   artEdge: ['organic', 'vignette'],
   artPaper: ART_PAPER_PRESETS.map(p => p.id),
+  artDecor: [...ART_DECOR_IDS],
   abstractStyle: ABSTRACT_STYLES.map(s => s.id),
   abstractLayout: ABSTRACT_LAYOUTS.map(l => l.id),
   abstractPalette: ABSTRACT_PALETTES.map(p => p.id),
   abstractPaper: ABSTRACT_PAPERS.map(p => p.id)
 }
 
+const artDecorMap = Object.fromEntries(ART_DECOR_MODES.map(d => [d.id, d.shortLabel]))
 const abstractLayoutMap = Object.fromEntries(ABSTRACT_LAYOUTS.map(l => [l.id, l.shortLabel]))
 const abstractPaletteMap = Object.fromEntries(ABSTRACT_PALETTES.map(p => [p.id, p.shortLabel]))
 
 function segLabel(k: string, val: string) {
+  if (k === 'artDecor') return artDecorMap[val] || valueLabel(val)
   if (k === 'abstractLayout') return abstractLayoutMap[val] || valueLabel(val)
   if (k === 'abstractPalette') return abstractPaletteMap[val] || valueLabel(val)
   return valueLabel(val)
@@ -141,48 +147,48 @@ function PaperSwatchIcon({ paper }: { paper: (typeof ART_PAPER_PRESETS)[number] 
 function AbstractStyleIcon({ id }: { id: string }) {
   return (
     <svg viewBox="0 0 44 26" aria-hidden="true" className="abstractStyleSvg">
-      <rect x="0.5" y="0.5" width="43" height="25" rx="1" fill="#181818" stroke="#2F2F2F" />
+      <rect x="0.5" y="0.5" width="43" height="25" rx="1" fill="#181715" stroke="#2D2B27" />
       {id === 'woodblock' && (
         <g>
-          <polygon points="5,21 5,11 16,6 24,12 24,21" fill="#464A52" />
-          <polygon points="15,21 20,10 31,5 39,13 39,21" fill="#7D828B" opacity="0.85" />
-          <polygon points="8,21 15,15 28,15 36,21" fill="#B8BCC2" opacity="0.9" />
-          <path d="M36 4v3M34.5 5.5h3" stroke="#D6D8DC" strokeWidth="0.8" />
+          <polygon points="5,21 5,11 16,6 24,12 24,21" fill="#46433E" />
+          <polygon points="15,21 20,10 31,5 39,13 39,21" fill="#8C8375" opacity="0.88" />
+          <polygon points="8,21 15,15 28,15 36,21" fill="#C9A97D" opacity="0.88" />
+          <path d="M5 11L16 6L24 12M20 10L31 5L39 13" stroke="#EDE9E0" strokeWidth="0.8" fill="none" />
         </g>
       )}
       {id === 'swiss' && (
         <g>
-          <rect x="6" y="4" width="13" height="10" fill="#B8BCC2" />
-          <polygon points="21,4 38,4 38,14 25,14" fill="#5A5E66" />
-          <circle cx="31" cy="19" r="3.5" fill="#D6D8DC" />
-          <path d="M4 15.5h36M20 2v22" stroke="#6E727A" strokeWidth="0.65" />
-          <path d="M8.5 19.5h7" stroke="#D6D8DC" strokeWidth="1" />
+          <rect x="6" y="4" width="13" height="10" fill="#B5AFA4" />
+          <polygon points="21,4 38,4 38,14 25,14" fill="#5D5952" />
+          <polygon points="6,16 19,16 19,22 6,22" fill="#46433E" />
+          <polygon points="21,16 38,16 38,22 28,22" fill="#C9A97D" opacity="0.9" />
+          <path d="M4 15h36M20 2v22" stroke="#7A756D" strokeWidth="0.6" />
         </g>
       )}
       {id === 'topo' && (
         <g fill="none">
-          <path d="M4 21 Q14 14 22 17 T40 13" stroke="#5A5E66" strokeWidth="0.7" />
-          <path d="M4 17 Q13 10 23 13 T40 9" stroke="#8C919A" strokeWidth="0.75" />
-          <path d="M5 13 Q14 5 24 9 T39 6" stroke="#D6D8DC" strokeWidth="1.05" />
-          <path d="M12 22 Q20 17 28 20 T39 18" stroke="#686C73" strokeWidth="0.65" />
-          <path d="M5 23h8M5 21.5v1.5M9 21.5v1.5M13 21.5v1.5" stroke="#8E8E8E" strokeWidth="0.6" />
+          <path d="M4 21 Q14 14 22 17 T40 13" stroke="#5D5952" strokeWidth="0.7" />
+          <path d="M4 17 Q13 10 23 13 T40 9" stroke="#9A948A" strokeWidth="0.8" />
+          <path d="M5 13 Q14 5 24 9 T39 6" stroke="#C9A97D" strokeWidth="1.05" />
+          <path d="M12 22 Q20 17 28 20 T39 18" stroke="#746F67" strokeWidth="0.65" />
+          <path d="M5 23h8M5 21.5v1.5M9 21.5v1.5M13 21.5v1.5" stroke="#928E85" strokeWidth="0.6" />
         </g>
       )}
       {id === 'mineral' && (
         <g>
           <polygon
-            points="7,18 11,8 22,7 25,15 16,20"
-            fill="#686C73"
+            points="6,18 11,8 22,7 26,15 16,20"
+            fill="#6E6A63"
             fillOpacity="0.45"
-            stroke="#9FA4AD"
+            stroke="#A8A195"
             strokeWidth="0.85"
           />
           <polygon
-            points="19,19 24,10 35,11 37,19 27,21"
-            fill="#B8BCC2"
-            fillOpacity="0.38"
-            stroke="#ECEEF0"
-            strokeWidth="0.8"
+            points="18,19 24,10 36,11 38,19 27,21"
+            fill="#C9A97D"
+            fillOpacity="0.34"
+            stroke="#EDE9E0"
+            strokeWidth="0.85"
           />
         </g>
       )}
@@ -194,15 +200,22 @@ function Block({
   name,
   children,
   open = true,
-  highlight = false
+  highlight = false,
+  onToggle
 }: {
   name: string
   children: React.ReactNode
   open?: boolean
   highlight?: boolean
+  onToggle?: (open: boolean) => void
 }) {
   return (
-    <details data-section={name} className={highlight ? 'highlight' : ''} open={open || highlight}>
+    <details
+      data-section={name}
+      className={highlight ? 'highlight' : ''}
+      open={open || highlight}
+      onToggle={onToggle ? e => onToggle(e.currentTarget.open) : undefined}
+    >
       <summary>
         {name}
         <ChevronDown />
@@ -217,7 +230,11 @@ export function InspectorPanel() {
   const job = active(s)
   const p = usePreviewStore()
   const [tweakOpen, setTweakOpen] = useState(false)
+  const [assetOpen, setAssetOpen] = useState(false)
   const [dropActive, setDropActive] = useState(false)
+  useEffect(() => {
+    setAssetOpen(false)
+  }, [job?.id])
 
   const global = p.scopeGlobal || !job
   const local = global ? s.options : job!
@@ -447,8 +464,6 @@ export function InspectorPanel() {
   ).some(k => Object.hasOwn(local, k))
 
   const abstractRecipe = resolveAbstractRecipe(o)
-  const activeAbstractStyle =
-    ABSTRACT_STYLES.find(item => item.id === abstractRecipe.style) || ABSTRACT_STYLES[0]
   const activeAbstractPaper =
     ABSTRACT_PAPERS.find(item => item.id === abstractRecipe.paper) || ABSTRACT_PAPERS[0]
 
@@ -555,7 +570,6 @@ export function InspectorPanel() {
 
             {spread && job && (
               <Block name={zh.sequence} highlight>
-                <p>{zh.reorder}</p>
                 <div className="members">
                   {job.sources.map((src, i) => (
                     <div
@@ -728,6 +742,7 @@ export function InspectorPanel() {
                       </button>
                     ))}
                   </div>
+                  <div className="mt-2">{seg('artDecor')}</div>
                 </div>
 
                 <div className="oilSteppedStack">
@@ -859,16 +874,16 @@ export function InspectorPanel() {
                   </section>
                 </details>
 
-                <Block name={zh.oilLayoutBlock} open>
-                  {seg('artEdge')}
-                  {field('artColorLabels')}
-                </Block>
-
                 <Block name={zh.oilNotesBlock} open>
                   {field('workTitle')}
                   {field('artNotes')}
                   {field('artLocation')}
                   {dateFields()}
+                </Block>
+
+                <Block name={zh.oilCanvasBlock} open={p.viewMode === 'annotate'}>
+                  {seg('artEdge')}
+                  {field('artColorLabels')}
                   {job && (
                     <>
                       <PaletteCard />
@@ -892,7 +907,6 @@ export function InspectorPanel() {
                 <div className="paneBlock">
                   <div className="paneHead">
                     <span className="paneLabel">{zh.abstractStyleBlock}</span>
-                    <span className="paneMeta">{activeAbstractStyle.enLabel}</span>
                     <button
                       type="button"
                       title={zh.override}
@@ -921,6 +935,18 @@ export function InspectorPanel() {
                 </div>
 
                 <div className="oilSteppedStack">
+                  <SteppedIntensitySlider
+                    fieldKey="abstractFidelity"
+                    label={fieldLabel('abstractFidelity')}
+                    value={abstractRecipe.fidelity}
+                    defaultValue={3}
+                    options={ABSTRACT_FIDELITY_LEVELS}
+                    anchors={zh.abstractFidelityAnchors}
+                    isOverridden={Object.hasOwn(local, 'abstractFidelity')}
+                    canReset={Object.hasOwn(local, 'abstractFidelity')}
+                    onChange={v => change({ abstractFidelity: v })}
+                    onReset={() => change({ abstractFidelity: undefined })}
+                  />
                   <SteppedIntensitySlider
                     fieldKey="abstractDensity"
                     label={fieldLabel('abstractDensity')}
@@ -977,6 +1003,13 @@ export function InspectorPanel() {
                 <Block name={zh.abstractInfoBlock} open>
                   {field('workTitle', 'f-workTitle')}
                   {field('abstractShowPalette')}
+                </Block>
+
+                <Block
+                  name={zh.abstractAssetBlock}
+                  open={assetOpen || !!(o.editorialGear || (entry && entry.abstract?.image))}
+                  onToggle={setAssetOpen}
+                >
                   {field('editorialGear')}
                   {job && <GearPanel />}
 
@@ -1004,7 +1037,6 @@ export function InspectorPanel() {
                           {zh.chooseAbstractAsset}
                         </button>
                       </div>
-                      <p className="hint">{zh.mapHint}</p>
                       <AbstractStatus />
                     </div>
                   )}
@@ -1110,21 +1142,12 @@ export function InspectorPanel() {
                       )
                     })}
                   </div>
-                  <p className="hint">{zh.deliveryMultiHint}</p>
                 </div>
               ) : (
-                <>
-                  {seg('profile')}
-                  <p className="hint">
-                    {zh.deliveryActiveCurrent}：{deliverList.map(valueLabel).join(' + ')} ·{' '}
-                    {zh.deliveryFollowHint}
-                  </p>
-                </>
+                seg('profile')
               )}
 
               {field('preset')}
-              {!multiDeliver && o.profile === 'art' && <p className="hint">{zh.exportInfo}</p>}
-              {deliverSet.has('abstract') && <p className="hint">{zh.abstractExportInfo}</p>}
 
               {deliverSet.has('video') && (
                 <>
@@ -1177,7 +1200,41 @@ export function InspectorPanel() {
           <div className="tabPane" data-tab-pane="advanced">
             <Block name={zh.more} open>
               <ResourceDir options={o} change={change} name="fontDir" />
-              <FontStatus />
+              {global && (
+                <div className="sliderGroup">
+                  <DarkroomSlider
+                    fieldKey="concurrency"
+                    label={fieldLabel('concurrency')}
+                    value={Number(o.concurrency ?? 4)}
+                    defaultValue={4}
+                    min={rConc[0]}
+                    max={rConc[1]}
+                    step={1}
+                    precision={0}
+                    isOverridden={Object.hasOwn(local, 'concurrency')}
+                    canReset={Object.hasOwn(local, 'concurrency')}
+                    onChange={v => change({ concurrency: v })}
+                    onReset={() => change({ concurrency: undefined })}
+                  />
+                </div>
+              )}
+              {field('force')}
+              {global && (
+                <div className="field toggle">
+                  <label htmlFor="overlays">{fieldLabel('overlays')}</label>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    id="overlays"
+                    checked={!!s.extra.overlays}
+                    onChange={e => actions.overlays(e.target.checked)}
+                  />
+                </div>
+              )}
+              <FontStatus open={!!o.fontDir} />
+            </Block>
+
+            <Block name={zh.videoThresholdsBlock} open={false}>
               <div className="sliderGroup">
                 <DarkroomSlider
                   fieldKey="wideThreshold"
@@ -1229,37 +1286,6 @@ export function InspectorPanel() {
               </div>
               {field('videoMaxLongEdge')}
               {seg('flashFit')}
-              {global && (
-                <div className="sliderGroup">
-                  <DarkroomSlider
-                    fieldKey="concurrency"
-                    label={fieldLabel('concurrency')}
-                    value={Number(o.concurrency ?? 4)}
-                    defaultValue={4}
-                    min={rConc[0]}
-                    max={rConc[1]}
-                    step={1}
-                    precision={0}
-                    isOverridden={Object.hasOwn(local, 'concurrency')}
-                    canReset={Object.hasOwn(local, 'concurrency')}
-                    onChange={v => change({ concurrency: v })}
-                    onReset={() => change({ concurrency: undefined })}
-                  />
-                </div>
-              )}
-              {field('force')}
-              {global && (
-                <div className="field toggle">
-                  <label htmlFor="overlays">{fieldLabel('overlays')}</label>
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    id="overlays"
-                    checked={!!s.extra.overlays}
-                    onChange={e => actions.overlays(e.target.checked)}
-                  />
-                </div>
-              )}
             </Block>
           </div>
         )}

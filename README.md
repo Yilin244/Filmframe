@@ -1,6 +1,6 @@
-# FilmFrame Studio 0.3.0
+# FilmFrame Studio 0.4.0
 
-一个离线摄影暗房。桌面端负责选片、标注、实时预览和队列，CLI 用于重复执行与批量工作。两个入口共用 @filmframe/core、art-5.1、abstract-1.0 和 editorial-2.0。全流程本地运行，不需要账号、密钥、模型或 Agent。
+一个离线摄影暗房。桌面端负责选片、标注、实时预览和队列，CLI 用于重复执行与批量工作。两个入口共用 @filmframe/core、art-5.2、abstract-2.0 和 editorial-2.0。全流程本地运行，不需要账号、密钥、模型或 Agent。
 
 ## 直接运行 Windows x64 版
 
@@ -13,9 +13,11 @@
 5. 点击右侧「柔白画册」切换到极简、柔白、实底组合。在画册面板输入作品题名并拖入透明 PNG 或无损 WebP。绑定时使用照片的 SHA-256，并按 alpha > 8 测量有效覆盖。建议先保存映射再保存计划。未保存的绑定也会在保存计划时询问映射位置。
 6. 导出当前或整卷，队列显示进度、缓存、耗时和警告。可取消并重试。输出目录中的 rendered-manifest.json 用于下游流程，preview.html 可本地浏览。对来自他人的计划，打开前检查照片、素材和输出路径。
 
-## 0.3.0 工作台操作
+## 0.4.0 工作台操作
 
-- 支持 5 种离线程序化艺术纸基（`linen` / `postcard` / `album` / `cotton` / `xuan`）与独立离线抽象画画册引擎（`abstract-1.0`：`woodblock` / `swiss` / `topo` / `mineral` 四大流派），模式切换、舞台预览、参数面板与多档交付开关双向联动。
+- **独立离线半具象/抽象画引擎（`abstract-2.0`）**：`woodblock`（套色版画 + 木刻墨版）、`swiss`（瑞士构成：自适应 BSP 与梯度斜切多边形色面）、`topo`（地形等高线：分层设色地貌与测绘轮廓线）、`mineral`（矿石淡彩：空间没骨水彩与干笔淡墨勾勒）四大流派全面升级，新增 **1–5 档「原图还原度（`abstractFidelity`）」**（默认 3 档），默认保留约 50%–70% 原图可辨识结构，继续搭配 3 版式、3 纸底、1–5 档密度与色卡开关。
+- **五种典藏级艺术纸基工艺（`art-5.2`）**：`linen`（内画框压痕、古铜角标与画室落款）、`postcard`（`CARTE POSTALE` 抬眉、内画邮票、双环邮戳与 `PAR AVION` 微印）、`album`（古典相片三角插角、自动退让双线版心框与书眉）、`cotton`（双层压凹槽、盲压凹框、对位准星、立体干印钢印与铅笔编号）、`xuan`（细洒金箔、乌丝双线画栏、腰圆引首闲章与朱白双印）；新增 **`artDecor`（`rich` 典藏 / `minimal` 克制）**开关，所有元素严禁侵入 1:1 照片区与文字色卡。
+- **徕卡暗房画廊风界面**：哑光深炭黑墙面、纸白主行动键、克制香槟铜高亮与内嵌三阶 `Inter` 排版；精简右侧参数栏，折叠非常用配置并隐藏内部哈希与冗长提示。
 
 - 右侧「油画明信片」把当前交付和预览切为艺术档。题跋可直接回车换行。隐藏日期会把 artDate 保存为空字符串，适合扫描日期不等于拍摄日期的照片。
 - 画册中的英文作品题名按宽字距大写排印。程序化油画和透明抽象插画分别在艺术档和柔白画册中使用。器材插图默认关闭。选择「新增器材」登记图片、ID 和别名后，分别为机身和卷材选择自动、显式留空或指定条目，再打开显示器材插图。
@@ -44,6 +46,8 @@ pnpm --filter @filmframe/desktop test:ipc
 pnpm --filter @filmframe/desktop test:e2e
 pnpm --filter @filmframe/desktop test:drop
 pnpm --filter @filmframe/desktop test:v011
+pnpm --filter @filmframe/desktop test:v020
+pnpm --filter @filmframe/desktop test:v030
 pnpm --filter @filmframe/desktop test:experience
 pnpm --filter @filmframe/desktop pack:win
 pnpm --filter @filmframe/desktop verify:win
@@ -61,7 +65,8 @@ node $cli render '.\input' -o '.\output' --profile both --dry-run --json
 node $cli plan '.\input' -o '.\plan.json' --profile master
 node $cli execute '.\plan.json' --dry-run --json
 node $cli execute '.\plan.json' -o '.\output' --json
-node $cli render '.\input\原图 # [01].jpg' --profile art --work-title '远岸' --art-date= -o '.\art'
+node $cli render '.\input\原图 # [01].jpg' --profile art --art-paper xuan --art-decor rich --work-title '远岸' --art-date= -o '.\art'
+node $cli render '.\input\原图 # [01].jpg' --profile abstract --abstract-style swiss --abstract-fidelity 3 --work-title '远岸' -o '.\abstract'
 node $cli spread '.\left.jpg' '.\right.jpg' --profile video --progressive -o '.\spread'
 node $cli matte --ratio '2.39:1' --sizes '3840x2160,5760x3240' -o '.\overlays'
 ```

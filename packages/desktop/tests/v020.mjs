@@ -236,7 +236,7 @@ try{
   await page.locator('.queue.done').waitFor({timeout:90000})
   const deskManifest=JSON.parse(await fs.readFile(path.join(output,'rendered-manifest.json'),'utf8'))
   const deskArt=deskManifest.items[0].outputs.art
-  assert.equal(deskArt.art.impl,'art-5.1')
+  assert.equal(deskArt.art.impl,'art-5.2')
   assert.equal(deskArt.art.style,5)
   assert.equal(deskArt.art.extend,4)
   assert.equal(deskArt.art.recipe.brushScale,1.75)

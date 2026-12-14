@@ -64,7 +64,7 @@ const cli=(...args)=>JSON.parse(execFileSync(process.execPath,['../cli/bin/filmf
 const report={}
 const pass=(name,info)=>{report[name]=info;console.log('PASS',name,JSON.stringify(info))}
 try{
-  assert.equal(caps.version,'0.3.0')
+  assert.equal(caps.version,'0.4.0')
   const assets=await makeAssets(dir)
   const mask=path.join(dir,'遮罩 # [01]');await fs.mkdir(mask)
   const local=path.join(dir,'湖畔 # [01].jpg')
@@ -133,6 +133,7 @@ try{
   await field('workTitle').fill('Still Waters')
   await seg('showMeta','true')
   await toolTab('abstract')
+  await open('器材与外部插画')
   await dialog(assets.ink);await click('选择透明图')
   await page.locator('.bound').waitFor()
   await click('新增器材');await dialog(assets.camera);await click('选择器材图')
@@ -240,6 +241,7 @@ try{
   for(const k of ['masterMaxEdge','frameNo','tag','videoBase'])assert.ok(!Object.hasOwn(cleared,k),k)
   pass('6 empty',{errors:await dryError()})
   await toolTab('abstract')
+  await open('器材与外部插画')
   await page.locator('#gear-camera').selectOption('@auto')
   await ready()
   await page.locator('.evidence').filter({hasText:/EXIF/}).first().waitFor()

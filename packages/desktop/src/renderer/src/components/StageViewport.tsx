@@ -15,7 +15,7 @@ function Lines({layout:l}:{layout:Geometry}){
  return <svg className="lines" preserveAspectRatio="none" viewBox={'0 0 '+l.width+' '+l.height}>
   {list.map((item,i)=>{
     const r=item
-    return r&&r.width?<rect key={i} x={r.x} y={r.y} width={r.width} height={r.height} vectorEffect="non-scaling-stroke" fill="none" stroke={i?'#D6D8DC':'#E4E4E4'} strokeDasharray="5 4"/>:null
+    return r&&r.width?<rect key={i} x={r.x} y={r.y} width={r.width} height={r.height} vectorEffect="non-scaling-stroke" fill="none" stroke={i?'#C9A97D':'#F2EFE9'} strokeDasharray="5 4"/>:null
   })}
  </svg>
 }

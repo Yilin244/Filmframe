@@ -71,7 +71,7 @@ async function scan(dir,out,files){
 export async function makePlan(input,opt={},out,chapter=false){
   const o=checkOptions(opt),file=path.resolve(input),directory=(await fs.stat(file)).isDirectory(),root=directory?file:path.dirname(file)
   const planOptions=opt.editorialMap?{...opt,editorialMap:path.resolve(opt.editorialMap)}:{...opt}
-  for(const k of ['artStyle','artExtend','artBrushScale','artAbstraction','artImpasto','artChroma','abstractDensity','deliverProfiles'])if(planOptions[k]!==undefined)planOptions[k]=o[k]
+  for(const k of ['artStyle','artExtend','artBrushScale','artAbstraction','artImpasto','artChroma','abstractDensity','abstractFidelity','deliverProfiles'])if(planOptions[k]!==undefined)planOptions[k]=o[k]
   if(planOptions.editorialMap)await loadEditorialMap(planOptions.editorialMap)
   const output=path.resolve(out||path.join(root,chapter?'99_渲染成品':'_filmframe_out')),files=[],jobs=[]
   if(directory && output===root)throw Error('输出根目录须与输入目录分开')
@@ -214,8 +214,8 @@ export async function execute(plan,overrides={},dry=false,context={}){
       return {...job,fontSources,workTitle:o.workTitle,targets,...(spreadWarnings.length?{warnings:spreadWarnings}:{}),
         ...(targets.includes('video')&&{video:editorialOrBaseLayout(images,preset,'video',o,editorial,overview)}),
         ...(targets.includes('master')&&{master:editorialOrBaseLayout(images,masterPreset,'master',o,editorial)}),
-        ...(targets.includes('art')&&{art:{...artLayout(images[0],o),paper:artRecipe.paper,style:artRecipe.style,extend:artRecipe.extend,recipe:artRecipe,title:o.workTitle??captionFor(images[0],o),notes:o.artNotes||'',location:o.artLocation||'',date:o.artDate??images[0].exif?.dateTimeOriginal?.slice(0,10)??'',guide:o.artGuide,accent:o.artAccent}}),
-        ...(targets.includes('abstract')&&{abstract:{...absLayout,impl:ABSTRACT_IMPL,style:absRecipe.style,layout:absRecipe.layout,density:absRecipe.density,paletteMode:absRecipe.palette,paper:absRecipe.paper,showPalette:absRecipe.showPalette,source:extAbs?'external':'generated',title:absTitle,...(extAbs?{assetPath:extAbs.file,alphaBounds:extAbs.alphaBounds}:{})}}),
+        ...(targets.includes('art')&&{art:{...artLayout(images[0],o),paper:artRecipe.paper,decor:artRecipe.decor,style:artRecipe.style,extend:artRecipe.extend,recipe:artRecipe,title:o.workTitle??captionFor(images[0],o),notes:o.artNotes||'',location:o.artLocation||'',date:o.artDate??images[0].exif?.dateTimeOriginal?.slice(0,10)??'',guide:o.artGuide,accent:o.artAccent}}),
+        ...(targets.includes('abstract')&&{abstract:{...absLayout,impl:ABSTRACT_IMPL,style:absRecipe.style,layout:absRecipe.layout,density:absRecipe.density,fidelity:absRecipe.fidelity,paletteMode:absRecipe.palette,paper:absRecipe.paper,showPalette:absRecipe.showPalette,source:extAbs?'external':'generated',title:absTitle,...(extAbs?{assetPath:extAbs.file,alphaBounds:extAbs.alphaBounds}:{})}}),
         ...extra}
     })))
     return {...plan,jobs}
@@ -232,8 +232,8 @@ export async function execute(plan,overrides={},dry=false,context={}){
       signal?.throwIfAborted()
       const a=images[0], cls=preset==='spread_pair'?'standard':aspect(a.width/a.height,o)
       const {force,concurrency,...style}=o,logo=o.withExif&&logoPath(a,o)
-      if(!targets.includes('art'))for(const k of ['artLocation','artDate','artNotes','artColorLabels','artGuide','artAccent','artEdge','artStyle','artExtend','artBrushScale','artAbstraction','artImpasto','artChroma','artPaper'])delete style[k]
-      if(!targets.includes('abstract'))for(const k of ['abstractStyle','abstractLayout','abstractDensity','abstractPalette','abstractPaper','abstractShowPalette'])delete style[k]
+      if(!targets.includes('art'))for(const k of ['artLocation','artDate','artNotes','artColorLabels','artGuide','artAccent','artEdge','artStyle','artExtend','artBrushScale','artAbstraction','artImpasto','artChroma','artPaper','artDecor'])delete style[k]
+      if(!targets.includes('abstract'))for(const k of ['abstractStyle','abstractLayout','abstractDensity','abstractFidelity','abstractPalette','abstractPaper','abstractShowPalette'])delete style[k]
       const editorialKey=editorial?JSON.stringify([EDITORIAL_IMPL,editorial.perImage.map(p=>[p.key,p.gear,p.assets.abstract?.file,p.assets.camera?.sha256??null,p.assets.filmStock?.sha256??null,p.assets.abstract?.sha256??null,p.title,p.sourceSha256])]):null
       const key=digest(JSON.stringify([version,await Promise.all(Object.values(fontSources).map(hash)),job.id,style,images.map(i=>i.path),await Promise.all(images.map(i=>hash(i.path))),logo&&await hash(logo),editorialKey]))
       signal?.throwIfAborted()

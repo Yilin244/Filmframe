@@ -48,7 +48,7 @@ export async function launch(exe){
     assert.ok(await app.evaluate(({app})=>app.isPackaged))
     assert.ok(Object.values(caps.fonts).every(f=>f.includes('app.asar.unpacked')),'未使用解包字体 '+JSON.stringify(caps.fonts))
   }
-  assert.equal(caps.art,'art-5.1');assert.equal(caps.abstract,'abstract-1.0');assert.equal(caps.editorial,'editorial-2.0');assert.ok(caps.native.canvas&&caps.native.sharp)
+  assert.equal(caps.art,'art-5.2');assert.equal(caps.abstract,'abstract-2.0');assert.equal(caps.editorial,'editorial-2.0');assert.ok(caps.native.canvas&&caps.native.sharp)
   assert.equal(Object.keys(caps.fonts).length,6)
   console.log('Window',await page.title(),caps.version,caps.native,caps.thread,Object.values(caps.fonts)[0])
   const prefs=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences())

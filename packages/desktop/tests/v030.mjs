@@ -88,9 +88,9 @@ const runExport=async()=>{
 }
 
 try{
-  assert.equal(caps.version,'0.3.0')
-  assert.equal(caps.art,'art-5.1')
-  assert.equal(caps.abstract,'abstract-1.0')
+  assert.equal(caps.version,'0.4.0')
+  assert.equal(caps.art,'art-5.2')
+  assert.equal(caps.abstract,'abstract-2.0')
 
   // 1. 空状态 1280x800 截屏与暗房无亮蓝/无套盒审计
   await page.getByText('将照片拖入暗房').waitFor()
@@ -168,7 +168,7 @@ try{
   await stageProf('abstract');await ready()
   await page.locator('[data-tool-tab=abstract][aria-selected=true]').waitFor()
 
-  // 3. 5 种艺术纸基（art-5.1）切换与导出校验
+  // 3. 5 种艺术纸基（art-5.2）与装帧装饰切换与导出校验
   await toolTab('oil');await ready()
   const paperHashes=new Map()
   for(const pid of ['linen','postcard','album','cotton','xuan']){
@@ -180,12 +180,25 @@ try{
   assert.ok(!paperHashes.get('linen').equals(paperHashes.get('cotton')),'冷白棉纸与老旧亚麻预览应不同')
   assert.ok(!paperHashes.get('postcard').equals(paperHashes.get('xuan')),'明信片与宣纸预览应不同')
   await page.locator('[data-art-paper=xuan]').click();await ready()
+  const xuanRich=await proofBytes()
+  await seg('artDecor','minimal');await ready()
+  const xuanMin=await proofBytes()
+  assert.ok(!xuanRich.equals(xuanMin),'典藏丰富与克制雅致装饰预览应存在差异')
+  await seg('artDecor','rich');await ready()
   const xuanMan=await runExport()
-  assert.equal(xuanMan.items[0].outputs.art.art.impl,'art-5.1')
+  assert.equal(xuanMan.items[0].outputs.art.art.impl,'art-5.2')
   assert.equal(xuanMan.items[0].outputs.art.art.paper,'xuan')
+  assert.equal(xuanMan.items[0].outputs.art.art.decor,'rich')
 
-  // 4. 独立离线抽象画（4 流派 × 3 版式 × 密度刻尺 × 纸底）与外部透明 PNG 覆写/解除恢复
+  // 4. 独立离线半具象画（4 流派 × 3 版式 × 还原度/密度刻尺 × 纸底）与外部透明 PNG 覆写/解除恢复
   await toolTab('abstract');await ready()
+  const fidCard=page.locator('[data-step-slider=abstractFidelity]')
+  await fidCard.locator('[data-step-tick="5"]').click()
+  assert.equal(await fidCard.getAttribute('data-step-value'),'5')
+  await fidCard.locator('[role=slider]').focus()
+  await page.keyboard.press('ArrowLeft')
+  assert.equal(await fidCard.getAttribute('data-step-value'),'4')
+
   const densCard=page.locator('[data-step-slider=abstractDensity]')
   await densCard.locator('[data-step-tick="5"]').click()
   assert.equal(await densCard.getAttribute('data-step-value'),'5')
@@ -211,16 +224,19 @@ try{
   await ready()
   const genMan=await runExport()
   const absOut=genMan.items[0].outputs.abstract
-  assert.equal(absOut.abstract.impl,'abstract-1.0')
+  assert.equal(absOut.abstract.impl,'abstract-2.0')
   assert.equal(absOut.abstract.source,'generated')
   assert.equal(absOut.abstract.style,'swiss')
   assert.equal(absOut.abstract.layout,'monograph')
   assert.equal(absOut.abstract.density,4)
+  assert.equal(absOut.abstract.fidelity,4)
   assert.equal(absOut.abstract.paletteMode,'mineral')
   assert.equal(absOut.abstract.paper,'warm_cotton')
   assert.equal(absOut.photoScale,1)
 
-  // 绑定外部透明 PNG 自动覆写，再解除恢复自动生成
+  // 展开器材与外部插画区块，绑定外部透明 PNG 自动覆写，再解除恢复自动生成
+  const assetDetails=page.locator('details[data-section="器材与外部插画"]')
+  if(!await assetDetails.evaluate(n=>n.open))await assetDetails.locator('summary').click()
   await dialog(asset);await click('选择透明图')
   await page.locator('.binding').waitFor();await ready()
   const extMan=await runExport()
@@ -256,8 +272,10 @@ try{
   const savedPlan=await read(planFile)
   assert.deepEqual(savedPlan.jobs[0].deliverProfiles,['master','art','abstract'])
   assert.equal(savedPlan.jobs[0].artPaper,'xuan')
+  assert.equal(savedPlan.jobs[0].artDecor,'rich')
   assert.equal(savedPlan.jobs[0].abstractStyle,'swiss')
   assert.equal(savedPlan.jobs[0].abstractLayout,'monograph')
+  assert.equal(savedPlan.jobs[0].abstractFidelity,4)
 
   const multiMan=await runExport()
   const deskOuts=multiMan.items[0].outputs

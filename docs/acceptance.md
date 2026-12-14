@@ -1,36 +1,34 @@
-# FilmFrame Studio v0.3.0 本机验收报告
+# FilmFrame Studio v0.4.0 本机验收报告
 
 - **验收日期**：2026-12-14
-- **版本跃迁**：`v0.2.0`（基线提交 `7c53d41` / 标签 `v0.2.0-baseline`） → `v0.3.0`（极简机械暗房 UI + 所见即所得联动 + `art-5.1` 五纸基 + 独立离线 `abstract-1.0` 抽象画引擎；现役 Skill `D:/antigravity/skills/filmframe-cli` 同期精准同步至 `art-5.1` + `abstract-1.0`）
-- **本机环境**：Windows 11 x64（`10.0.26200`）· Windows PowerShell 5.1 · Node `v24.22.2` · pnpm `12.3.4` · Electron `40.0.0` · electron-builder `26.18.0`
-- **历史基线与空间留存**：前版报告已归档至 `logs/v030/acceptance-v0.2.0.md`；大体积测试样图、UI 截图矩阵、实图矩阵与特殊路径临时解压目录已于验收通过后依规清理，本文档不包含失效样图链接。
+- **版本跃迁**：`v0.3.0`（标签 `v0.3.0`） → `v0.4.0`（`abstract-2.0` 半具象引擎 + `art-5.2` 五纸基典藏工艺 + 徕卡暗房画廊风 UI 重塑；现役 Skill `D:/antigravity/skills/filmframe-cli` 同期精准同步至 `art-5.2` + `abstract-2.0`）
+- **本机环境**：Windows 11 x64 · Windows PowerShell 5.1 · Node `v24.22.2` · pnpm `12.3.4` · Electron `40.0.0` · electron-builder `26.18.0`
+- **历史基线与空间留存**：前版报告已归档至 `logs/v040/acceptance-v0.3.0.md`；临时视觉 QA 样图、截图矩阵及冗余临时输出已于验收后清理。
 
 ---
 
 ## 一、核心升级摘要
 
-1. **极简机械暗房 UI 与所见即所得双向联动（`packages/desktop`）**
-   - 彻底清除高饱和亮蓝（`#4C9AFF` / `#5FA6FF` / `rgb(76, 154, 255)` 零残留）、`24px` 胖胶囊滑块卡片与虚线套盒，重构 `darkroom.css` 为纯中性黑白灰 + 哑光冷银暗房（`Inter`、`Source Code Pro`、`Noto Sans SC` / `Noto Serif SC`），聚焦环统一为 `1px solid`。
-   - 统一所有参数滑块（`Sliders.tsx`）为暗房机械刻尺样式，模板管理与参数分组精简直观。
-   - 打通 **模式菜单 ↔ 舞台预览 ↔ 工具面板 ↔ 交付开关（`deliverProfiles`）** 所见即所得双向联动（消灭「仅预览 / 交付仍为 XX」割裂提示）：切换 `Video` / `Master` / `Art` / `Abstract` 即同步舞台预览、右侧分栏与交付清单。
-   - 新增 5 种艺术纸基实纹色卡与 4 大流派抽象画选板及密度/色调/纸底/版式交互控件。
+1. **独立离线半具象/抽象画引擎（`abstract-2.0` · `abstract-gen.mjs` / `abstract-presets.mjs` / `abstract-render.mjs`）**
+   - 建立 NMS 脊线轮廓追踪（`featureLines`）、等比画心适配（`fitArtRect`）与 OKLab 网格聚类底座，新增 **5 档原图还原度 `abstractFidelity`（`1..5`，默认 `3`）**，默认保留约 **50%–70%** 原图可辨识明暗与地貌结构：
+     - `woodblock`：新增保形色版与关键墨版木刻轮廓线（Keyblock）；
+     - `swiss`：淘汰早先水平矩形块套路，升级为自适应 BSP + 梯度方向斜切多边形色面构成；
+     - `topo`：升级为分层设色地貌晕块 + 测绘轮廓线与主脊线；
+     - `mineral`：升级为空间没骨水彩、内部色界回晕、柔和边缘羽化与干笔淡墨勾勒。
+   - 保留 `abstractDensity`、`abstractPalette`、`abstractPaper`、`abstractLayout`、`abstractShowPalette`、`deliverProfiles` 多档组合、外部透明 PNG 覆写与严格缓存隔离。
 
-2. **五种离线程序化艺术纸基（`art-5.1` · `art-papers.mjs` / `art.mjs`）**
-   - 新增共享契约 `ART_PAPER_PRESETS` / `ART_PAPER_IDS`（`art-presets.mjs`），实现 5 种零外网、确定性离线纸基：
-     - `linen`：老旧亚麻油画布（暖亚麻底料、经纬织纹与岁月包浆）
-     - `postcard`：复古厚卡明信片（高克重暖棉卡、分隔线与淡墨邮戳框）
-     - `album`：泛黄旧画册内页（氧化道林纸、左侧装订中缝与图录版心）
-     - `cotton`：美术馆冷白棉绒纸（近中性冷压棉纸、版画压凹画槽）
-     - `xuan`：东方手工宣纸（云龙麻纸纤维丝、淡茶晕边与右下安全角微型朱砂方印）
-   - 全部 5 种纸基严格保持照片区 1:1 像素直通及文字/色卡无遮挡隔离。
+2. **五种油画纸基典藏工艺升级（`art-5.2` · `art-papers.mjs` / `art-presets.mjs` / `art.mjs`）**
+   - 新增 `artDecor: 'rich' | 'minimal'`（CLI `--art-decor`，默认 `rich`），为五种纸基注入收藏级工艺装饰（严格隔离于 1:1 主照片与题跋/色卡区外）：
+     - `linen`：内画框双线压痕、古铜角标（L 型护角）与画室抬眉/落款；
+     - `postcard`：`CARTE POSTALE` 抬眉、内画齿孔邮票、双环邮戳与 `PAR AVION` 微印；
+     - `album`：古典相片三角插角、遇到抬头书眉自动退让（`avoidRects`）的版心双线框；
+     - `cotton`：双层压凹画槽、盲压凹框、对位准星（registration marks）、立体干印钢印与石墨铅笔编号；
+     - `xuan`：细洒金箔、乌丝双线画栏、腰圆引首闲章与文末朱白双印。
+   - 切换 `artDecor = 'minimal'` 时保留纯正纸基纤维底纹并取消典藏叠加装饰。
 
-3. **独立离线抽象画画册引擎（`abstract-1.0` · `abstract-gen.mjs` / `abstract-render.mjs`）**
-   - 彻底脱离厚涂油画与柔白画册页脚插画，提供独立档位 `--profile abstract` 及 Browser-safe SSoT `abstract-presets.mjs`：
-     - **4 大原创流派（`abstractStyle`）**：`woodblock`（套色版画，默认）、`swiss`（瑞士构成）、`topo`（地形等高线）、`mineral`（矿石淡彩）；
-     - **3 种画册版式（`abstractLayout`）**：`asymmetric`（默认非对称画册）、`monograph`（博物图录）、`gallery`（经典居中）；
-     - **精细可控参数**：`abstractDensity`（`1..5`）、`abstractPalette`（`faithful` / `muted` / `mineral`）、`abstractPaper`（`chalk` / `warm_cotton` / `gallery_grey`）与 `abstractShowPalette`（四色色卡开关）；
-     - **外部资产覆写与恢复**：绑定透明 PNG/WebP 时自动切为 `source: 'external'` 覆写画心，解绑后恢复程序化生成（`source: 'generated'`）。
-   - 扩展 `deliverProfiles`（支持 `['video','master','art','abstract']` 任意多档组合），跨页任务显式传多档时自动安全跳过单图档位并记录 `warnings`，非激活档位缓存键严格剔除全部 `14` 项 `art*` 与 `6` 项 `abstract*` 参数实现 100% 缓存隔离。
+3. **徕卡暗房画廊风 UI 重塑（`packages/desktop`，遵循 `gemini-frontend-design`）**
+   - 视觉语言全面转向 **徕卡暗房画廊质感**：哑光深炭黑背景（`#111110`）、温润纸白文字（`#DCD8D0` / `#F2EFE9`）、纸白主行动按钮（`#EFECE4`）、克制哑光香槟铜高亮（`#C9A97D`），内嵌本地 `Inter`（Regular/Medium/SemiBold）字体与 3 阶清晰字号层级（支持 `prefers-reduced-motion`、`tabular-nums`）。
+   - **精简右侧参数面板**：保留顶栏、左侧胶片条与底部队列栏，移除界面上不必要的 `α > 8`、SHA256、未匹配器材依据与大段说明文案，折叠 `画布与标注`（进入标注时自动展开）、`器材与外部插画`（绑定或显式打开时保持展开）、`视频构图阈值`、`字体映射详情`。
 
 ---
 
@@ -39,40 +37,44 @@
 | 检查项 | 实测结果 | 退出码 | 核心数据与说明 |
 | :--- | :--- | :---: | :--- |
 | `pnpm test` | 全部通过（0 fail / 0 skip / 0 cancel） | `0` | `@filmframe/core` `93/93` + `bridge/documents` `4/4` + `@filmframe/desktop` worker `1/1`，合计 **98/98** |
-| `node scripts/pixel-check.mjs` | 全部通过 | `0` | `master` 柔白画册 SHA-256 = `0db6d9bde272803ee1d7ec9218c64b78d148ab793afdb919ac2fe94bbb6b8d6c`（**逐字节零回归**）；`art-5.1`（`linen`, `seed=215901133`, `workSize=[1199,799]`）SHA-256 = `ac365b44f3729f3d30d036074c619f95119448c2dd0d3317fd70cf2048d355ed`；`abstract-1.0`（`seed=3307433134`）SHA-256 = `a850e7843042577c25c99a7914881a8e9a48bc4d78ee9eaf190bbe7ed32cf1a2` |
-| `pnpm run build:win`（含 `tsc --noEmit` & `electron-vite build`） | 全部通过 | `0` | TypeScript 0 错误；`main`、`preload`、`renderer` 三端构建与 `electron-builder` 输出完备 |
-| `pnpm --filter @filmframe/desktop run verify:win` | 全部通过 | `0` | 核验 `48` 个解包文件（原生模块、6 套字体、`core/src/*.mjs`、`render-worker.mjs`）哈希全匹配；`exe` SHA-256 = `2049eaa749e6d6ad4a3390717d85de7beda1a5907334bdfe2f44989d1e8d85bf`，`asar` = `fd31c7466ffaa6644399189b5b10aa8cb6ede0e4fab8b42ec47e01c87cbcaf36`；`IPC PASS`（palette `73 ms` / master `111 ms` / video `122 ms` / art `704 ms` / abstract `409 ms`） |
-| 打包版 `FilmFrame Studio.exe` 全套 E2E（`e2e`、`v011`、`v020`、`v030`、`experience`、`drop`） | 全部通过（0 console error） | `0` | `e2e.mjs` 实测 `1267×765` 与 `1427×865` 零溢出（栏宽 `211/747/307` 与 `211/907/307`）；`v020.mjs` 艺术输出 SHA-256 = `d09747ae81387b6d1c9bc72b6b332831f233917003e753cbd29553c92a4bddbc`；`v030.mjs` 多档交付 `['abstract','art','master']`、`xuanSha` = `ffb2951a07bd2ac35d450398b3b506166bb2de3273896f53c8963c7b38dad9b6`、`abstractSha` = `e69104ae9ec30001dc6bf041dd5ea1645b7f12bb19021e1e82bb47ba5c7fde60` |
-| 便携 ZIP 与特殊路径实启（`特殊路径 # [01] % 空格`） | 全部通过 | `0` | `packages/desktop/release/FilmFrame-Studio-0.3.0-win-x64.zip`（`310` 文件，`189,005,346` 字节，SHA-256 `aed41f32bb20c3e23c1b1750c0479092e58b71afba30ce1433f448b431c7a179`，`zipfile.testzip()` 无误）；特殊路径解压实启跑通 `ipc.mjs` 与 `v030.mjs`（0 console error） |
+| `node scripts/pixel-check.mjs` | 全部通过 | `0` | `master` 柔白画册 SHA-256 = `0db6d9bde272803ee1d7ec9218c64b78d148ab793afdb919ac2fe94bbb6b8d6c`（**逐字节零回归**）；`art-5.2`（`linen`, `seed=215901133`, `workSize=[1199,799]`）SHA-256 = `352ded50a27ac60a4e6db419dcf666cf46aff2ebc0204fa7c92fa1267f6cf1f6`；`abstract-2.0`（`seed=2907692127`）SHA-256 = `70c439906a673fa8020acb2236e0c21538b192576cbb3fcd6edbb2ecc3821120` |
+| `pnpm run build`（`tsc --noEmit` & `electron-vite build`） | 全部通过 | `0` | TypeScript 0 错误；`main`、`preload`、`renderer` 三端构建无警告阻断 |
+| 桌面端 7 项 Electron E2E（`ipc`、`v030`、`v020`、`v011`、`e2e`、`experience`、`drop`） | 全部通过（0 console error） | `0` | 全流程覆盖拖放、多档交付切换、标注拖拽、吸管取色、字体配置与取消清理，布局零溢出 |
+| `pnpm run build:win` & `pnpm --filter @filmframe/desktop run verify:win` | 全部通过 | `0` | `verified 48 files`，`exe` SHA-256 = `94600cf3dcc00e3d79a9a5638f190b8766fa59b827835f288f42bedb5968b8ea`，`asar` SHA-256 = `21413b14a06b926f04bcd047eadbcc2c3df9d4a77d2b2037036c2c9c89e4e394` |
+| 打包版 `FilmFrame Studio.exe` 实启 `ipc.mjs` & `v030.mjs` | 全部通过（0 console error） | `0` | `V030_E2E_PASS packaged`（`version: '0.4.0'`, `art: 'art-5.2'`, `abstract: 'abstract-2.0'`, `multiDeliver: ['abstract','art','master']`, `xuanSha = 8845c5884b336c4bffb3053203a8c9cbae428f8fe13781a0e1525fdf44e20426`, `abstractSha = 0f6eaeeb75718b50573072a9e65482c17c53ffe7322c8979aea2b07d59d68f36`） |
 
 ---
 
 ## 三、现役 Skill 精准同步与视频流水线零回归核验
 
-- **升级前完整备份**：已归档至 `backups/filmframe-cli-v020-backup-20261214-1518.zip`（`505` 文件，`1,419,068,967` 字节，SHA-256 `cb6679d32d9b2524ba32ca849dc8e90236beed901f301e35083858949747bbce`，`zipfile.testzip()` 校验无误）。
-- **精准同步边界**：严禁整目录覆盖；仅精准同步 `art-presets.mjs`、`art-papers.mjs`、`art.mjs`、`abstract-presets.mjs`、`abstract-gen.mjs`、`abstract-render.mjs`，并适配更新 `presets/index.mjs`、`planner.mjs`（含仅在存在 `outputs.abstract` 时调用 `writeAbstractPreview`）、`cli.mjs`、`tests/art.test.mjs`、`tests/abstract.test.mjs`、`SKILL.md`、`README.md`；`100%` 保留 `68` 项品牌 Logo 资产、视频渲染核心、`src/preview.mjs`、三组 `chapterGroups`、`chapterTags` 与 `MAMIYA 7` 胶片标签逻辑。
+- **同步前备份**：已归档至 `backups/filmframe-cli-v030-backup-20261214-1929.zip`（`114` 文件，`7,460,331` 字节，SHA-256 `d31f2346aa9f13ba838dea0d4f58e524667e5e4f9321d4b8074ac7d24e3faf9d`，`zipfile.testzip()` 校验无误）。
+- **精准同步边界**：仅同步 `art-presets.mjs`、`art-papers.mjs`、`art.mjs`、`abstract-presets.mjs`、`abstract-gen.mjs`、`abstract-render.mjs`（并将 `./document/*` 适配为本地平铺导入），精确补丁 `presets/index.mjs`、`planner.mjs`、`cli.mjs`、`tests/art.test.mjs`、`tests/abstract.test.mjs`、`SKILL.md`、`README.md`；`100%` 保留 `68` 项品牌 Logo 资产、视频渲染核心、`src/preview.mjs`、`src/theme.mjs`、`chapterGroups`、`chapterTags` 与 `MAMIYA 7` 胶片标签逻辑。
 - **全量与零回归结果**：
   - 现役 Skill `npm test`：**78/78 通过**（0 fail / 0 skip）。
-  - `node logs/v030/skill-video-baseline.mjs --verify`：`VERIFY_ZERO_REGRESSION_PASS`（`68` 项保留资产与 `7` 项剪映/柔白画册基线输出与 `logs/v030/skill-video-baseline.json` **SHA-256 逐字节一致**）。
-  - 双仓同参数输出 SHA-256 一致性（`7/7` 全通）：
-    - `art-linen` = `6c8d364d4b256d2ab2a7b2184b36197894b81d72cad453ed4fdfbce6980626b5`
-    - `art-cotton` = `6a1951f2a1013774f97d6e003c89b5057a0732f85403287054ef8241f05c12`
-    - `art-xuan` = `1d25dd01865f25b80a02634c5846a928cb385813f3e01fe20a78914b1eef4084`
-    - `abs-woodblock` = `322b64fd37a08637bd5fba1246546e6b9ea45f3a08f3fcc737fb22d303a4884b`
-    - `abs-swiss` = `b340a4f172c5487d277c757040ae597b218645614b96c76d5be9248d439870a0`
-    - `abs-topo` = `be1c06d5cef5eb6268051415d2bf847dbce98e318b7ae09ab4246729e1b1e9c2`
-    - `abs-mineral` = `b66e73d596b76ae79d24b890b55c5c6a82c53c7c2bc3e8e774c860eed64d7026`
+  - `node logs/v030/skill-video-baseline.mjs --verify`：`VERIFY_ZERO_REGRESSION_PASS`（`preserved= 68 cases= 7`，全部保留资产与剪映视频/柔白画册基线 **SHA-256 逐字节一致**）。
+  - 双仓同参数输出 SHA-256 一致性（**9/9 全通**）：
+    - `art-linen-rich` = `2db481f705bc035924cf97ae0d72534c49e54c7befac00a06bf6b2385311141d`
+    - `art-cotton-rich` = `5fa6c754a55a2023de9e8aa042949300e7040abb2127e6c414bc5002847fda01`
+    - `art-xuan-rich` = `53ac9acef4adc950240f30c6c841bf5c01ffe95c9971751a476560a7bf911a9a`
+    - `art-xuan-minimal` = `7abe2840da050bd07dfdb8980d230fb5de47918457cf67ee8d13ea1a75bb55d5`
+    - `abs-woodblock` = `02bdfeefd4ee132e1770d9a06d7b8a3579c13356354b0a72e01752d461aa36c4`
+    - `abs-swiss` = `4e6574cf19e6051a1177e86c27ecb5517e0e7881841d030982c94d8a096b750d`
+    - `abs-topo` = `ec25ddddc8814b2da6e8644b043c057229269b7c2ae38103cd20a022dbd13bd2`
+    - `abs-mineral` = `8b64e4ed6abfce627e1c94cec5020b1dd21fefc2fabf87ef58821657309e4059`
+    - `abs-swiss-f5` = `37f7512c45ddc6789e1b2311daa68a633262a0e79949629d880babc2475c9d9d`
 
 ---
 
-## 四、独立真眼视觉审片结论（工人 C · 29 张实图全检）
+## 四、真眼视觉审片与缺陷修复记录
 
-1. **极简机械暗房界面（8 张实拍截面）**：纯中性黑白灰与哑光冷银点缀到位，亮蓝与胖胶囊滑块彻底绝迹，机械刻尺刻度清晰，所见即所得切换与多档状态一致，`1280×800` 与 `1440×900` 布局无重叠截断。
-2. **5 种艺术纸基实图矩阵（10 张横/竖实图）**：`linen`（经纬织纹）、`postcard`（棉卡邮戳框）、`album`（氧化纸与左侧中缝）、`cotton`（冷白压凹画槽）、`xuan`（纤维丝与右下微型朱砂印）辨识显著且质感克制，上方 1:1 照片与下方题跋色卡隔离无碰撞。
-3. **独立抽象画引擎实图矩阵（11 张，4 流派 × 3 版式 + 外部覆写）**：`woodblock`、`swiss`、`topo`、`mineral` 四大流派构图语言彻底分化（无早期椭圆山脉同质化），`asymmetric`、`monograph`、`gallery` 版式均衡雅致，外部透明 PNG 覆写自然贴合，审片判定 **`VISUAL_QA_PASS`**。
+1. **半具象（`abstract-2.0`）与典藏纸基（`art-5.2`）13 组样图全检**：
+   - 核验 `woodblock` / `swiss` / `topo` / `mineral` 在 `abstractFidelity = 1 / 3 / 5` 下的画面识别度与流派分化；修复 `mineral` 外缘出现暗色水渍框环问题（通过 `smoothstep` 包络将回晕严格限定在内部色斑交界处，外围自然羽化消融）。
+   - 核验 `linen` / `postcard` / `album` / `cotton` / `xuan` 典藏与 `minimal` 克制模式输出；修复 `album` 纸基顶部 `MONOGRAPH ARCHIVE · FOLIO 01A` 书眉与双线版心框重叠问题（`addTopHeaderLine` 返回占用矩形并加入 `avoidRects` 自动退让）。
+2. **徕卡暗房画廊风桌面界面截图核验**：
+   - 在 `1280×800`、`1440×900` 及空工作区、全部 5 个子面板/标签页下确认哑光深炭灰层次、纸白按钮、香槟铜焦点、三阶字体排印与右侧折叠精简均清晰克制，无遮挡与溢出。
 
 ---
 
 ## 五、Git 交付
 
-- 基线标签：`v0.2.0-baseline`（`7c53d41`），正式发布提交见 `main` 最新提交及 `logs/v030/git-status.txt`（仅含源码、测试与验收文档升级，忽略所有 `logs/`、`release/`、`out/`、`tmp/`、`backups/` 及 `node_modules/`）。
+- 上一基线标签：`v0.3.0`；本次发布标签：**`v0.4.0`**，提交于 `main` 分支（仅包含源码、字体资产、测试与验收文档更新，不纳入 `logs/`、`release/`、`backups/`、`tmp/` 或未跟踪内部规划草稿）。

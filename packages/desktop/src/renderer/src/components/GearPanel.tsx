@@ -43,10 +43,10 @@ function GearDialog({close}:{close:()=>void}){
  </Modal>
 }
 function Evidence({hit}:{hit?:GearHit}){
- if(!hit)return null
+ if(!hit||hit.source==='none'||(!hit.id&&!hit.label))return null
  const source=zh.origin[hit.source as keyof typeof zh.origin]||hit.source
  const detail=[hit.matchedOn,hit.reason,hit.evidence].filter(Boolean).join(' · ')
- return <p className="evidence" title={detail}>{source} · {hit.label||hit.id||zh.unmatched}{detail?' · '+detail:''}</p>
+ return <p className="evidence" title={detail}>{source} · {hit.label||hit.id}</p>
 }
 export function GearPanel(){
  const s=usePlanStore(),job=active(s),[adding,show]=useState(false)
@@ -57,7 +57,6 @@ export function GearPanel(){
    <div className="flex justify-between items-center"><strong><Camera/>{zh.libraryGear} · {library.length}</strong>
      <button className="link" onClick={()=>show(true)}><Plus/>{zh.newGear}</button>
    </div>
-   {!library.length&&<p>{zh.gearPrompt}</p>}
    {library.map(([id,item])=><div className="gearRow" key={id} title={[item.image,...item.models||[],...item.stocks||[]].join(' · ')}>
      <span className="truncate flex-1">{item.label||id}</span><small className="truncate">{id}</small>
      <button title={zh.removeGear} onClick={run(()=>{if(confirm(zh.confirmRemove))return actions.gear({op:'remove',id})})}><Trash2/></button>
@@ -95,8 +94,7 @@ export function AbstractStatus(){
      <span className="truncate flex-1" title={entry.abstract.image}>{basename(entry.abstract.image)}</span>
      <button type="button" className="link" title={zh.unbindAbstract} onClick={run(()=>actions.bind(null))}><X size={12}/>{zh.unbindAbstract}</button>
    </div>
-   {bounds&&<small className="mono">α &gt; 8 · {bounds.width} × {bounds.height}{art?.scale?' · '+zh.scale+' '+(art.scale.x*100).toFixed(1)+'%':''}</small>}
-   <small className={hash&&!error?'bound':'warn'} title={hash}>{hash?zh.bound+' · SHA256 '+hash.slice(0,10):zh.noBinding}</small>
+   <small className={hash&&!error?'bound':'warn'} title={hash}>{hash?zh.bound:zh.noBinding}</small>
    {messages.map((m,i)=><p key={i} className="warn">{m}</p>)}
  </div>
 }

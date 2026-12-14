@@ -16,7 +16,6 @@ export function GuideList(){
  const guides=useGuides()
  const move=(i:number,to:number|null)=>actions.change({artGuide:moveGuide(guides,i,to)})
  return <div className="guideList">
-  <p>{zh.order}</p>
   {guides.map((g,i)=><div className="flex items-center gap-1" key={i}>
     <span className="flex-1" style={{color:colors[g.kind]}}>{i+1} · {zh.kinds[g.kind]}</span>
     <button aria-label={zh.moveUp} disabled={!i} onClick={()=>move(i,i-1)}><ArrowUp/></button>

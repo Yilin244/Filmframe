@@ -1,4 +1,4 @@
-import {FolderOpen,FileImage,X} from 'lucide-react'
+import {FolderOpen,FileImage,X,ChevronDown} from 'lucide-react'
 import {zh,basename} from '../i18n/zh-CN'
 import {run,usePlanStore} from '../store/planStore'
 import {usePreviewStore} from '../store/previewStore'
@@ -33,13 +33,17 @@ export function Logos({options,change}:Props){
    </nav>
  </>
 }
-export function FontStatus(){
+export function FontStatus({open=false}:{open?:boolean}){
  const defaults=usePlanStore(s=>s.caps?.fonts)
  const current=usePreviewStore(s=>s.dryRunData?.fontSources)
- return <div className="fontStatus"><p>{zh.fontStatus}</p>
-   {Object.entries(current||defaults||{}).map(([alias,file])=><div key={alias} title={file}>
-    <small>{alias}</small>
-    <span>{defaults?.[alias]!==file?zh.external:/assets[\\/]fonts/.test(file)?zh.builtIn:zh.system}</span>
-    <small className="truncate">{basename(file)}</small>
-   </div>)}</div>
+ return <details className="subFold" open={open}>
+   <summary>{zh.fontMapSummary}<ChevronDown/></summary>
+   <div className="fontStatus">
+     {Object.entries(current||defaults||{}).map(([alias,file])=><div key={alias} title={file}>
+      <small>{alias}</small>
+      <span>{defaults?.[alias]!==file?zh.external:/assets[\\/]fonts/.test(file)?zh.builtIn:zh.system}</span>
+      <small className="truncate">{basename(file)}</small>
+     </div>)}
+   </div>
+ </details>
 }

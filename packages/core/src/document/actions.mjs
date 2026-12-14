@@ -67,5 +67,5 @@ export function cleanField(key,value){
   return ['masterMaxEdge','frameNo','tag','videoBase','artDate'].includes(key)&&!value.trim()?undefined:value
 }
 export {numberedJobs} from './frames.mjs'
-export {ART_STYLE_LEVELS,ART_EXTEND_LEVELS,ART_PAPER_PRESETS,ART_PAPER_IDS,resolveArtRecipe} from './art-presets.mjs'
-export {ABSTRACT_STYLES,ABSTRACT_LAYOUTS,ABSTRACT_DENSITY_LEVELS,ABSTRACT_PALETTES,ABSTRACT_PAPERS,ABSTRACT_STYLE_IDS,ABSTRACT_LAYOUT_IDS,ABSTRACT_PALETTE_IDS,ABSTRACT_PAPER_IDS,resolveAbstractRecipe} from './abstract-presets.mjs'
+export {ART_STYLE_LEVELS,ART_EXTEND_LEVELS,ART_PAPER_PRESETS,ART_PAPER_IDS,ART_DECOR_MODES,ART_DECOR_IDS,resolveArtRecipe} from './art-presets.mjs'
+export {ABSTRACT_STYLES,ABSTRACT_LAYOUTS,ABSTRACT_DENSITY_LEVELS,ABSTRACT_FIDELITY_LEVELS,ABSTRACT_PALETTES,ABSTRACT_PAPERS,ABSTRACT_STYLE_IDS,ABSTRACT_LAYOUT_IDS,ABSTRACT_PALETTE_IDS,ABSTRACT_PAPER_IDS,resolveAbstractRecipe} from './abstract-presets.mjs'

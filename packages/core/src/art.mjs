@@ -14,7 +14,7 @@ import {captionFor} from './overlay.mjs'
 import {outputExif} from './exif.mjs'
 import {jpegWithExif} from './renderer.mjs'
 
-export const ART_IMPL='art-5.1'
+export const ART_IMPL='art-5.2'
 const PAINT_MAX_EDGE=7680,SEED=20261212
 
 function fitSize(width,height,maxWidth,maxHeight){
@@ -1131,7 +1131,7 @@ export async function renderArt(images,o,dir,stem,temp,signal,proof=false){
     signal?.throwIfAborted()
     const outW=w+pad.left+pad.right,outH=h+pad.top+pad.bottom
     if(k<1)mul=await sharp(mul,{raw:{width:W,height:H,channels:3}}).resize(outW,outH,{fit:'fill'}).raw().toBuffer()
-    const paper=buildPaperBase(recipe.paper,l.width,l.height,proof?320:1280)
+    const paper=buildPaperBase(recipe.paper,l.width,l.height,proof?320:1280,recipe.decor)
     let bg=sharp(paper.data,{raw:paper.raw})
     bg=sharp(await bg.withIccProfile(icc).png().toBuffer(),{ignoreIcc:keep})
     const grainSize=Math.min(proof?128:512,2**Math.floor(Math.log2(Math.min(l.width,l.height))))
@@ -1146,7 +1146,7 @@ export async function renderArt(images,o,dir,stem,temp,signal,proof=false){
     const raw=(width,height)=>({width,height,channels:3})
     const frameNo=o.frameNumbers?.[0]||(o.frameNo&&!['auto','none'].includes(o.frameNo)?o.frameNo:String(o.frameStart??1).padStart(2,'0')+'A')
     const decorLayers=await buildPaperDecorLayers(recipe.paper,{
-      layout:l,painting,bleed:pad,crop,info,typesetInfo,frameNo,proof,solid,toWorkingPng
+      layout:l,painting,bleed:pad,crop,info,typesetInfo,frameNo,proof,solid,toWorkingPng,decor:recipe.decor
     })
     const layers=[
       {input:grain,raw:raw(grainSize,grainSize),tile:true,blend:'multiply'},
@@ -1167,7 +1167,7 @@ export async function renderArt(images,o,dir,stem,temp,signal,proof=false){
     return {path:output,width:l.width,height:l.height,photoScale:l.scale,scaleApplied:l.scale,photoRects:[l.photo],cardRect:null,
       style:'art',quality,overlayMode:'canvas',labels:[info.title,info.location,info.date,info.notes].filter(Boolean),
       logoRect:null,sequenceFrames:[],warnings,bytes:(await fs.stat(output)).size,elapsedMs:Math.round(performance.now()-start),
-      art:{impl:ART_IMPL,paper:recipe.paper,style:recipe.style,extend:recipe.extend,recipe,extensions,edge:edgeMode,bleed:pad,title:info.title,location:info.location,date:info.date,notes:info.notes,palette:info.palette,
+      art:{impl:ART_IMPL,paper:recipe.paper,decor:recipe.decor,style:recipe.style,extend:recipe.extend,recipe,extensions,edge:edgeMode,bleed:pad,title:info.title,location:info.location,date:info.date,notes:info.notes,palette:info.palette,
         layout:l.layout,painting,slot,seed,guide:o.artGuide,typesetting,text:l.text,workSize:[pw,ph],subject:crop}}
   }finally{await fs.rm(work,{force:true,recursive:true,maxRetries:5,retryDelay:120})}
 }

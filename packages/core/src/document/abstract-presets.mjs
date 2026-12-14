@@ -1,32 +1,32 @@
-// 浏览器安全的 abstract-1.0 独立离线抽象画档预设与配方解析唯一真相源（无 Node/文件/渲染依赖）
+// 浏览器安全的 abstract-2.0 独立离线抽象画档预设与配方解析唯一真相源（无 Node/文件/渲染依赖）
 export const ABSTRACT_STYLES = Object.freeze([
   Object.freeze({
     id: 'woodblock',
     label: '套色版画',
     shortLabel: '版画',
     enLabel: 'WOODBLOCK',
-    hint: '不规则刻版画心 · 硬朗刀刻色层 · 经典套印微错位露白'
+    hint: '半具象套色木刻 · 主体墨版轮廓 · 刀刻块面与套印错位'
   }),
   Object.freeze({
     id: 'swiss',
     label: '瑞士构成',
     shortLabel: '构成',
     enLabel: 'SWISS GRID',
-    hint: '去具象比例网格 · 几何色域切分 · 发丝构造线与现代留白'
+    hint: '依原图景物切分 · 几何多边形色面构成 · 瑞士发丝构造线'
   }),
   Object.freeze({
     id: 'topo',
     label: '地形等高线',
     shortLabel: '等高线',
     enLabel: 'TOPOGRAPHIC',
-    hint: '山脊深浅等值线簇 · 矿物晕块底衬 · 博物科考比例标尺'
+    hint: '分层设色地貌 · 主体轮廓测绘线 · 多级等高线与峰标'
   }),
   Object.freeze({
     id: 'mineral',
     label: '矿石淡彩',
     shortLabel: '淡彩',
     enLabel: 'MINERAL WASH',
-    hint: '大片呼吸留白 · 透明水彩叠色 · 湿边色素沉积水痕'
+    hint: '半具象没骨水彩 · 湿边色素沉积 · 干笔淡墨勾勒轮廓'
   })
 ])
 
@@ -60,6 +60,14 @@ export const ABSTRACT_DENSITY_LEVELS = Object.freeze([
   Object.freeze({value: 3, id: 'balanced', label: '均衡构成', hint: '标准画册出版密度与层次均衡'}),
   Object.freeze({value: 4, id: 'rich', label: '丰润层叠', hint: '更丰富的色层分割与次级笔理'}),
   Object.freeze({value: 5, id: 'intricate', label: '细密织构', hint: '精细多级轮廓与致密印刷质感'})
+])
+
+export const ABSTRACT_FIDELITY_LEVELS = Object.freeze([
+  Object.freeze({value: 1, id: 'abstracted', label: '写意抽离', hint: '高度归纳主形与大色块（约 35% 原图特征）'}),
+  Object.freeze({value: 2, id: 'semi_abstract', label: '半抽象', hint: '保留主要山脊/建筑骨架（约 45% 原图模样）'}),
+  Object.freeze({value: 3, id: 'semi_figurative', label: '半具象', hint: '均衡保留 50%–70% 原图轮廓与光影结构'}),
+  Object.freeze({value: 4, id: 'recognisable', label: '清晰写意', hint: '丰富次级轮廓与细腻色彩过渡（约 75% 还原）'}),
+  Object.freeze({value: 5, id: 'engraved', label: '精微版画', hint: '细致结构线与多层叠印（约 85% 辨识度）'})
 ])
 
 export const ABSTRACT_PALETTES = Object.freeze([
@@ -129,8 +137,10 @@ export function resolveAbstractRecipe(options = {}) {
   const layout = ABSTRACT_LAYOUT_IDS.includes(options.abstractLayout) ? options.abstractLayout : 'asymmetric'
   const rawDensity = hasExplicit(options.abstractDensity) ? Math.round(Number(options.abstractDensity)) : 3
   const density = clamp(rawDensity, 1, 5)
+  const rawFidelity = hasExplicit(options.abstractFidelity) ? Math.round(Number(options.abstractFidelity)) : 3
+  const fidelity = clamp(rawFidelity, 1, 5)
   const palette = ABSTRACT_PALETTE_IDS.includes(options.abstractPalette) ? options.abstractPalette : 'faithful'
   const paper = ABSTRACT_PAPER_IDS.includes(options.abstractPaper) ? options.abstractPaper : 'chalk'
   const showPalette = typeof options.abstractShowPalette === 'boolean' ? options.abstractShowPalette : true
-  return {style, layout, density, palette, paper, showPalette}
+  return {style, layout, density, fidelity, palette, paper, showPalette}
 }

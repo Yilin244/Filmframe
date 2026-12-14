@@ -126,6 +126,7 @@ try{
  await tiles.first().click();await toolTab('mount');await page.locator('[data-style=minimal]').click()
  await seg('theme','chalk');await seg('bg','solid')
  await toolTab('abstract')
+ await page.locator('details[data-section="器材与外部插画"] summary').click()
  await dialog(asset);await click('选择透明图')
  await page.locator('.binding').waitFor()
  const mapFile=path.join(dir,'editorial-map.json')

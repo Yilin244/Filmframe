@@ -24,6 +24,7 @@ try{
  await page.locator('.stageLoading').waitFor({state:'hidden'})
  assert.notEqual(first,await proof.getAttribute('src'))
  await page.locator('[data-tool-tab=abstract]').click()
+ await page.locator('details[data-section="器材与外部插画"] summary').click()
  await page.locator('.overrideRow').scrollIntoViewIfNeeded()
  await drag(page.locator('.overrideRow'),[asset])
  await page.locator('.binding').waitFor({timeout:5500})

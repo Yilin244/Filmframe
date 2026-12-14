@@ -1,4 +1,4 @@
-// 浏览器安全的 art-5.0 档位定义与配方解析唯一真相源（无 Node/文件/渲染依赖）
+// 浏览器安全的 art-5.2 档位定义与配方解析唯一真相源（无 Node/文件/渲染依赖）
 export const ART_STYLE_LEVELS = Object.freeze([
   Object.freeze({
     value: 1,
@@ -60,12 +60,29 @@ export const ART_EXTEND_LEVELS = Object.freeze([
   Object.freeze({value: 4, id: 'unbound', label: '破界漫游', hint: '约 32% 水平 / 26% 垂直，最大幅度破界融入纸底'})
 ])
 
+export const ART_DECOR_MODES = Object.freeze([
+  Object.freeze({
+    id: 'rich',
+    label: '典藏丰富',
+    shortLabel: '典藏丰富',
+    hint: '完整纸基装帧工艺装饰（画室角标、雕花邮票、相册角贴、盲压钢印、洒金双印）'
+  }),
+  Object.freeze({
+    id: 'minimal',
+    label: '克制雅致',
+    shortLabel: '克制雅致',
+    hint: '保留纸面肌理与极简收边线，突出纯净留白呼吸感'
+  })
+])
+
+export const ART_DECOR_IDS = Object.freeze(ART_DECOR_MODES.map(d => d.id))
+
 export const ART_PAPER_PRESETS = Object.freeze([
   Object.freeze({
     id: 'linen',
     label: '老旧亚麻油画布',
     shortLabel: '亚麻布',
-    hint: '暖亚麻底料 · 经纬织纹与岁月包浆',
+    hint: '暖亚麻底料 · 内画框压痕、古铜角标与画室抬眉',
     baseHex: '#F5EAD4',
     inkHex: '#3E2B1D',
     mutedHex: '#69523D',
@@ -75,7 +92,7 @@ export const ART_PAPER_PRESETS = Object.freeze([
     id: 'postcard',
     label: '复古厚卡明信片',
     shortLabel: '明信片',
-    hint: '高克重暖棉卡 · 分隔线与淡墨邮戳框',
+    hint: '高克重暖棉卡 · 内画邮票、双环邮戳与航邮微印',
     baseHex: '#F3EDE2',
     inkHex: '#332B24',
     mutedHex: '#6B5F53',
@@ -85,7 +102,7 @@ export const ART_PAPER_PRESETS = Object.freeze([
     id: 'album',
     label: '泛黄旧画册内页',
     shortLabel: '旧画册',
-    hint: '氧化道林纸 · 左侧装订中缝与图录版心',
+    hint: '氧化道林纸 · 相片角贴、装订中缝与古典双线版心',
     baseHex: '#EEE2C8',
     inkHex: '#2F261D',
     mutedHex: '#6D5E4C',
@@ -95,7 +112,7 @@ export const ART_PAPER_PRESETS = Object.freeze([
     id: 'cotton',
     label: '美术馆冷白棉绒纸',
     shortLabel: '冷白棉',
-    hint: 'Arches 冷压棉纸 · 版画压凹画槽',
+    hint: 'Arches 冷压棉纸 · 双层压凹槽、干印钢印与铅笔编号',
     baseHex: '#F1F2EE',
     inkHex: '#23262B',
     mutedHex: '#646971',
@@ -105,7 +122,7 @@ export const ART_PAPER_PRESETS = Object.freeze([
     id: 'xuan',
     label: '东方手工宣纸',
     shortLabel: '宣纸',
-    hint: '云龙麻纸纤维丝 · 淡茶晕边与朱砂方印',
+    hint: '云龙麻纤维与细洒金箔 · 乌丝画栏、引首闲章与朱白双印',
     baseHex: '#F2EAD7',
     inkHex: '#2B2520',
     mutedHex: '#6A5E52',
@@ -124,6 +141,7 @@ export function resolveArtRecipe(options = {}) {
   const rawExtend = hasExplicit(options.artExtend) ? Math.round(Number(options.artExtend)) : 2
   const extend = clamp(rawExtend, 0, 4)
   const paper = ART_PAPER_IDS.includes(options.artPaper) ? options.artPaper : 'linen'
+  const decor = ART_DECOR_IDS.includes(options.artDecor) ? options.artDecor : 'rich'
   const base = ART_STYLE_LEVELS[style - 1] || ART_STYLE_LEVELS[2]
 
   const overBrush = hasExplicit(options.artBrushScale)
@@ -140,6 +158,7 @@ export function resolveArtRecipe(options = {}) {
     style,
     extend,
     paper,
+    decor,
     brushScale,
     abstraction,
     impasto,

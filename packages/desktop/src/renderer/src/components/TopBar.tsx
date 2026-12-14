@@ -8,7 +8,7 @@ export function TopBar(){
  const s=usePlanStore(),running=useQueueStore(q=>q.status==='running')
  const [tool,setTool]=useState<'matte'|'chapter'>()
  return <header className="top">
-   <div className="brand"><Aperture size={16} strokeWidth={1.75}/><strong>{zh.brand}</strong><small>{zh.studio}</small></div>
+   <div className="brand"><Aperture size={16} strokeWidth={1.65}/><strong>{zh.brand}</strong></div>
    <button title={zh.newWorkspace} onClick={run(actions.clear)} disabled={running}><FilePlus2/>{zh.newLabel}</button>
    <button onClick={run(()=>actions.pick())}><ImagePlus/>{zh.files}</button>
    <button onClick={run(()=>actions.pick(true))}><FolderOpen/>{zh.folder}</button>

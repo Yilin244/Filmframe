@@ -105,7 +105,7 @@ export function abstractLayout(image,options={}){
   const warnings=scale<1?['抽象画档长边触及上限 '+cap+'，照片等比缩放，1:1 保真不再成立']:[]
   return {
     width,height,scale,
-    layout:recipe.layout,style:recipe.style,density:recipe.density,paletteMode:recipe.palette,paper:recipe.paper,showPalette:recipe.showPalette,
+    layout:recipe.layout,style:recipe.style,density:recipe.density,fidelity:recipe.fidelity,paletteMode:recipe.palette,paper:recipe.paper,showPalette:recipe.showPalette,
     photo:sPhoto,rects:[sPhoto],cardRect:null,artworkRect:sArt,textRect:sText,frameRect:sFrame,warnings
   }
 }
@@ -562,6 +562,7 @@ export async function renderAbstract(images,o,dir,stem,temp,editorial=null,signa
         style:recipe.style,
         layout:recipe.layout,
         density:recipe.density,
+        fidelity:recipe.fidelity,
         paletteMode:recipe.palette,
         paper:recipe.paper,
         showPalette:recipe.showPalette,

@@ -52,7 +52,7 @@ test('两个真实线程，三档预览、正式渲染与共享信号取消',{ti
   const first=await send(batch,'batch',{plan})
   const manifest=JSON.parse(await fs.readFile(first.manifest))
   const art=manifest.items[0].outputs.art
-  assert.equal(art.art.impl,'art-5.1')
+  assert.equal(art.art.impl,'art-5.2')
   assert.equal(art.art.paper,'linen')
   assert.equal((await sharp(art.path).metadata()).width,art.width)
   plan.jobs.push({...job,id:'second'})
