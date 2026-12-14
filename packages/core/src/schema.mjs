@@ -1,12 +1,32 @@
 import {defaults,presets} from './presets/index.mjs'
 import {STYLE_IDS,STYLE_SPECS} from './styles.mjs'
 import {dimensions} from './layout.mjs'
+import {ART_PAPER_IDS} from './document/art-presets.mjs'
+import {ABSTRACT_STYLE_IDS,ABSTRACT_LAYOUT_IDS,ABSTRACT_PALETTE_IDS,ABSTRACT_PAPER_IDS} from './document/abstract-presets.mjs'
+import {DELIVER_PROFILE_ORDER} from './document/actions.mjs'
 export const guideKinds=['focus','water','sky','snow','trees']
-const choices={profile:['both','video','master','art'],preset:['auto',...Object.keys(presets).filter(p=>p!=='cinema_235_matte')],theme:['obsidian','chalk'],style:STYLE_IDS,bg:['solid','blur'],masterCanvas:['auto','16:9'],logoTone:['silver','dark','original'],showMeta:['auto','true','false'],flashFit:['cover','contain'],artEdge:['organic','vignette']}
+const choices={
+  profile:['both','video','master','art','abstract'],
+  preset:['auto',...Object.keys(presets).filter(p=>p!=='cinema_235_matte')],
+  theme:['obsidian','chalk'],
+  style:STYLE_IDS,
+  bg:['solid','blur'],
+  masterCanvas:['auto','16:9'],
+  logoTone:['silver','dark','original'],
+  showMeta:['auto','true','false'],
+  flashFit:['cover','contain'],
+  artEdge:['organic','vignette'],
+  artPaper:[...ART_PAPER_IDS],
+  abstractStyle:[...ABSTRACT_STYLE_IDS],
+  abstractLayout:[...ABSTRACT_LAYOUT_IDS],
+  abstractPalette:[...ABSTRACT_PALETTE_IDS],
+  abstractPaper:[...ABSTRACT_PAPER_IDS]
+}
 export function getOptionSchema(){
   return {defaults,choices,guideKinds,styles:STYLE_SPECS,formats:['jpg','jpeg','png','tif','tiff','webp'],ranges:{
     quality:[1,100],frameStart:[0,Number.MAX_SAFE_INTEGER],
     artStyle:[1,5],artExtend:[0,4],artBrushScale:[0.5,2.0],artAbstraction:[0,100],artImpasto:[0,100],artChroma:[0,100],
+    abstractDensity:[1,5],
     videoScale:[0.5,3.0],maxVideoUpscale:[1.0,4.0],wideThreshold:[1.3,3.5],tallThreshold:[0.3,0.9],concurrency:[1,12]
   }}
 }
@@ -33,16 +53,37 @@ function parseArtNumber(val,name,lo,hi,integer){
   }
   return val
 }
+function normalizeDeliverProfiles(val){
+  if(val===undefined)return undefined
+  let items
+  if(typeof val==='string'){
+    if(!val.trim())throw Error('deliverProfiles 不能为空')
+    items=val.split(',').map(s=>s.trim())
+  }else if(Array.isArray(val)){
+    items=val
+  }else{
+    throw Error('deliverProfiles 必须为档位数组')
+  }
+  if(!items.length||items.some(p=>typeof p!=='string'||!DELIVER_PROFILE_ORDER.includes(p))){
+    throw Error('deliverProfiles 仅支持 video、master、art、abstract 非空组合')
+  }
+  const set=new Set(items)
+  return DELIVER_PROFILE_ORDER.filter(p=>set.has(p))
+}
 export function checkOptions(opt){
   const o={...defaults,...visualOptions(opt)}
   if(o.artStyle===undefined)o.artStyle=defaults.artStyle
   if(o.artExtend===undefined)o.artExtend=defaults.artExtend
+  if(o.abstractDensity===undefined)o.abstractDensity=defaults.abstractDensity
   o.artStyle=parseArtNumber(o.artStyle,'artStyle',1,5,true)
   o.artExtend=parseArtNumber(o.artExtend,'artExtend',0,4,true)
   o.artBrushScale=parseArtNumber(o.artBrushScale,'artBrushScale',0.5,2.0,false)
   o.artAbstraction=parseArtNumber(o.artAbstraction,'artAbstraction',0,100,false)
   o.artImpasto=parseArtNumber(o.artImpasto,'artImpasto',0,100,false)
   o.artChroma=parseArtNumber(o.artChroma,'artChroma',0,100,false)
+  o.abstractDensity=parseArtNumber(o.abstractDensity,'abstractDensity',1,5,true)
+  if(typeof o.abstractShowPalette!=='boolean')throw Error('abstractShowPalette 必须是布尔值')
+  o.deliverProfiles=normalizeDeliverProfiles(o.deliverProfiles)
   for(const [key,allowed] of Object.entries(choices))if(!allowed.includes(o[key]))throw Error(key+' 无效 '+o[key])
   for(const key of ['videoScale','wideThreshold','tallThreshold','maxVideoUpscale','videoMaxLongEdge','concurrency','masterMaxEdge']){
     if(o[key]===undefined || key==='masterMaxEdge'&&o[key]==='auto')continue

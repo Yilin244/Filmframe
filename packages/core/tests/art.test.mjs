@@ -32,7 +32,7 @@ async function bordered(f,w,h,band=70){
   await fs.rename(tmp,f)
 }
 import * as core from '../src/index.mjs'
-const {checkOptions,getOptionSchema,resolveArtRecipe,ART_STYLE_LEVELS,ART_EXTEND_LEVELS}=core
+const {checkOptions,getOptionSchema,resolveArtRecipe,ART_STYLE_LEVELS,ART_EXTEND_LEVELS,ART_PAPER_PRESETS,ART_PAPER_IDS,makePlan,execute,renderArt}=core
 const meanDiff=(a,b)=>a.reduce((s,v,i)=>s+Math.abs(v-b[i]),0)/a.length
 const sha=async f=>crypto.createHash('sha256').update(await fs.readFile(f)).digest('hex')
 
@@ -387,7 +387,8 @@ test('艺术档 · 默认有机自由轮廓（山尖破出淡天、河流外伸�
     const a1=(await read(r1.manifest)).items[0].outputs.art
     const a2=(await read(r2.manifest)).items[0].outputs.art
     const av=(await read(rv.manifest)).items[0].outputs.art
-    assert.equal(a1.art.impl,'art-5.0')
+    assert.equal(a1.art.impl,'art-5.1')
+    assert.equal(a1.art.paper,'linen')
     assert.equal(a1.art.edge,'organic')
     assert.ok(a1.art.bleed&&a1.art.bleed.left>0&&a1.art.bleed.bottom>0,'有机模式应记录安全纸面缓冲带')
     assert.equal(await sha(a1.path),await sha(a2.path),'同输入有机轮廓冷绘必须完全确定性复现')
@@ -414,10 +415,12 @@ test('艺术档 · 默认有机自由轮廓（山尖破出淡天、河流外伸�
   }finally{await fs.rm(tmp,{recursive:true,force:true,maxRetries:6,retryDelay:150})}
 })
 
-test('art-5.0 · 契约范围、字符串解析与微调复位校验',()=>{
+test('art-5.1 · 契约范围、字符串解析、纸基枚举与微调复位校验',()=>{
   const schema=getOptionSchema()
   assert.deepEqual(schema.defaults.artStyle,3)
   assert.deepEqual(schema.defaults.artExtend,2)
+  assert.equal(schema.defaults.artPaper,'linen')
+  assert.deepEqual(schema.choices.artPaper,['linen','postcard','album','cotton','xuan'])
   assert.deepEqual(schema.ranges.artStyle,[1,5])
   assert.deepEqual(schema.ranges.artExtend,[0,4])
   assert.deepEqual(schema.ranges.artBrushScale,[0.5,2.0])
@@ -427,18 +430,21 @@ test('art-5.0 · 契约范围、字符串解析与微调复位校验',()=>{
   for(const k of ['videoScale','maxVideoUpscale','wideThreshold','tallThreshold','concurrency'])assert.ok(Array.isArray(schema.ranges[k]))
   assert.equal(ART_STYLE_LEVELS.length,5)
   assert.equal(ART_EXTEND_LEVELS.length,5)
+  assert.equal(ART_PAPER_PRESETS.length,5)
+  assert.deepEqual(ART_PAPER_IDS,['linen','postcard','album','cotton','xuan'])
 
-  const parsed=checkOptions({artStyle:'4',artExtend:'3',artBrushScale:'1.65',artAbstraction:'72.5',artImpasto:'80',artChroma:'68'})
-  assert.equal(parsed.artStyle,4);assert.equal(parsed.artExtend,3)
+  const parsed=checkOptions({artStyle:'4',artExtend:'3',artPaper:'cotton',artBrushScale:'1.65',artAbstraction:'72.5',artImpasto:'80',artChroma:'68'})
+  assert.equal(parsed.artStyle,4);assert.equal(parsed.artExtend,3);assert.equal(parsed.artPaper,'cotton')
   assert.equal(parsed.artBrushScale,1.65);assert.equal(parsed.artAbstraction,72.5)
 
   const defaulted=checkOptions({artStyle:undefined,artExtend:undefined,artBrushScale:undefined})
-  assert.equal(defaulted.artStyle,3);assert.equal(defaulted.artExtend,2);assert.equal(defaulted.artBrushScale,undefined)
+  assert.equal(defaulted.artStyle,3);assert.equal(defaulted.artExtend,2);assert.equal(defaulted.artPaper,'linen');assert.equal(defaulted.artBrushScale,undefined)
 
   for(const bad of [
     {artStyle:''},{artStyle:'   '},{artStyle:null},{artStyle:true},{artStyle:'NaN'},{artStyle:'Infinity'},
     {artStyle:'3.5'},{artStyle:'3.0'},{artStyle:'0'},{artStyle:'6'},{artStyle:0},{artStyle:6},
     {artExtend:'-1'},{artExtend:'5'},{artExtend:'2.5'},{artExtend:''},
+    {artPaper:''},{artPaper:'rice'},{artPaper:'canvas'},{artPaper:123},
     {artBrushScale:'0.49'},{artBrushScale:'2.01'},{artBrushScale:''},{artBrushScale:null},
     {artAbstraction:'-1'},{artAbstraction:'101'},{artImpasto:'NaN'},{artChroma:'105'}
   ]){
@@ -446,7 +452,9 @@ test('art-5.0 · 契约范围、字符串解析与微调复位校验',()=>{
   }
 
   const r4=resolveArtRecipe({artStyle:4,artExtend:3})
-  assert.deepEqual(r4,{style:4,extend:3,brushScale:1.42,abstraction:68,impasto:78,chroma:68,overrides:{artBrushScale:false,artAbstraction:false,artImpasto:false,artChroma:false}})
+  assert.deepEqual(r4,{style:4,extend:3,paper:'linen',brushScale:1.42,abstraction:68,impasto:78,chroma:68,overrides:{artBrushScale:false,artAbstraction:false,artImpasto:false,artChroma:false}})
+  assert.equal(resolveArtRecipe({artPaper:'xuan'}).paper,'xuan')
+  assert.equal(resolveArtRecipe({artPaper:'invalid'}).paper,'linen')
   const over=resolveArtRecipe({artStyle:4,artExtend:3,artBrushScale:1.9,artChroma:22})
   assert.equal(over.brushScale,1.9);assert.equal(over.chroma,22);assert.equal(over.abstraction,68)
   assert.deepEqual(over.overrides,{artBrushScale:true,artAbstraction:false,artImpasto:false,artChroma:true})
@@ -454,7 +462,7 @@ test('art-5.0 · 契约范围、字符串解析与微调复位校验',()=>{
   assert.deepEqual(reset,r4)
 })
 
-test('art-5.0 · 涂抹 1..5 档单调梯度与延展 0..4 档左右山脉及河流破界且零侵入照片/文字区',async()=>{
+test('art-5.1 · 涂抹 1..5 档单调梯度与延展 0..4 档左右山脉及河流破界且零侵入照片/文字区',async()=>{
   const tmp=await fs.mkdtemp(path.join(here,'art5-')),f=path.join(tmp,'valley.png')
   try{
     // 含左右连绵雪山 + 翠绿林带 + 草坡 + 蜿蜒蓝河的高对比风景测试图
@@ -478,7 +486,7 @@ test('art-5.0 · 涂抹 1..5 档单调梯度与延展 0..4 档左右山脉及河
       const out=path.join(tmp,'s'+style)
       const res=await call('render',f,'-o',out,'--profile','art','--art-style',String(style),'--art-extend','2')
       const a=(await read(res.manifest)).items[0].outputs.art
-      assert.equal(a.art.impl,'art-5.0')
+      assert.equal(a.art.impl,'art-5.1')
       assert.equal(a.art.style,style)
       const pa=a.art.painting
       const painted=await sharp(a.path).extract({left:Math.round(pa.x+pa.width*.2),top:Math.round(pa.y+pa.height*.45),width:Math.round(pa.width*.6),height:Math.round(pa.height*.4)}).removeAlpha().raw().toBuffer()
@@ -521,7 +529,7 @@ test('art-5.0 · 涂抹 1..5 档单调梯度与延展 0..4 档左右山脉及河
   }finally{await fs.rm(tmp,{recursive:true,force:true,maxRetries:6,retryDelay:150})}
 })
 
-test('art-5.0 · 非 art 档缓存隔离与 CLI 全链路（inspect/plan/execute/render 与非法值拒绝）',async()=>{
+test('art-5.1 · 非 art 档缓存隔离与 CLI 全链路（inspect/plan/execute/render 与非法值拒绝）',async()=>{
   const tmp=await fs.mkdtemp(path.join(here,'art5-cli-')),f=path.join(tmp,'湖.jpg'),planFile=path.join(tmp,'plan.json')
   try{
     await photo(f,800,560)
@@ -552,7 +560,7 @@ test('art-5.0 · 非 art 档缓存隔离与 CLI 全链路（inspect/plan/execute
 
     const execOut=await call('execute',planFile,'-o',path.join(tmp,'art-out'),'--art-style','5','--art-extend','3')
     const item=(await read(execOut.manifest)).items[0].outputs.art
-    assert.equal(item.art.impl,'art-5.0')
+    assert.equal(item.art.impl,'art-5.1')
     assert.equal(item.art.style,5)
     assert.equal(item.art.extend,3)
 
@@ -560,5 +568,99 @@ test('art-5.0 · 非 art 档缓存隔离与 CLI 全链路（inspect/plan/execute
     for(const badArgs of [['--art-style','6'],['--art-style','2.5'],['--art-extend','-1'],['--art-brush-scale','3.0'],['--art-abstraction','']]){
       await assert.rejects(call('render',f,'-o',path.join(tmp,'bad'),...badArgs,'--dry-run'))
     }
+  }finally{await fs.rm(tmp,{recursive:true,force:true,maxRetries:6,retryDelay:150})}
+})
+
+test('art-5.1 · 五种艺术纸基确定性复现、像素区分、1:1 保真与文字色卡无遮挡',async()=>{
+  const tmp=await fs.mkdtemp(path.join(here,'art51-papers-'))
+  try{
+    const fLand=path.join(tmp,'湖山.jpg'),fPort=path.join(tmp,'雪峰.jpg')
+    await photo(fLand,900,600,28)
+    await photo(fPort,540,720,29)
+    const meanCh=(buf,ch)=>{let s=0;for(let i=ch;i<buf.length;i+=3)s+=buf[i];return s/(buf.length/3)}
+
+    const landOutputs={}
+    const landPapers={}
+    for(const paper of ART_PAPER_IDS){
+      const outA=path.join(tmp,'land-a-'+paper),outB=path.join(tmp,'land-b-'+paper)
+      const planA=await makePlan(fLand,{profile:'art',artPaper:paper,artStyle:3,artExtend:3,workTitle:'雪峰晴昼',artLocation:'帕米尔',artNotes:'五纸基质检',artColorLabels:true},outA)
+      const planB=await makePlan(fLand,{profile:'art',artPaper:paper,artStyle:3,artExtend:3,workTitle:'雪峰晴昼',artLocation:'帕米尔',artNotes:'五纸基质检',artColorLabels:true},outB)
+      const resA=await execute(planA),resB=await execute(planB)
+      const itemA=(await read(resA.manifest)).items[0].outputs.art
+      const itemB=(await read(resB.manifest)).items[0].outputs.art
+      assert.equal(itemA.art.impl,'art-5.1')
+      assert.equal(itemA.art.paper,paper)
+      assert.equal(itemA.art.recipe.paper,paper)
+      assert.equal(await sha(itemA.path),await sha(itemB.path),`${paper} 双跑必须 SHA-256 逐字节一致`)
+
+      const p=itemA.photoRects[0]
+      for(const [x,y] of [[280,220],[40,40],[820,520]]){
+        assert.ok(meanDiff(await patch(fLand,x,y,10,10),await patch(itemA.path,p.x+x,p.y+y,10,10))<6,`${paper} 照片区 1:1 零侵入 (${x},${y})`)
+      }
+
+      // 文字与四色色卡间距依然清晰可读无遮挡
+      const {x,y,width,height}=itemA.art.text
+      const paletteStart=Math.round(width*.59),paletteWidth=width-paletteStart
+      const grey=await sharp(itemA.path).extract({left:x+paletteStart,top:y,width:paletteWidth,height}).toColourspace('b-w').raw().toBuffer()
+      const rows=[]
+      for(let row=Math.floor(height*.47);row<height;row++){
+        let ink=0
+        for(let col=0;col<paletteWidth;col++)if(grey[row*paletteWidth+col]<156)ink++
+        if(ink>=paletteWidth*.025)rows.push(row)
+      }
+      const gaps=rows.slice(1).map((row,i)=>row-rows[i]-1).filter(gap=>gap>0)
+      assert.ok(gaps.length>=2&&gaps.at(-1)>=Math.round(paletteWidth*.016),`${paper} 色卡与文字应清晰可读无遮挡`)
+
+      const cardThumb=await sharp(itemA.path).resize(320,240,{fit:'fill'}).removeAlpha().raw().toBuffer()
+      const marginPatch=await patch(itemA.path,Math.round(itemA.width*.095),Math.round(itemA.height*.42),24,24)
+      landOutputs[paper]=cardThumb
+      landPapers[paper]=marginPatch
+
+      if(paper==='cotton'){
+        const warmth=Math.abs(meanCh(marginPatch,0)-meanCh(marginPatch,2))
+        assert.ok(warmth<8,`cotton 应为近中性冷白棉纸，红蓝差实测 ${warmth.toFixed(2)}`)
+      }else if(paper==='album'){
+        const spine=await patch(itemA.path,2,Math.round(itemA.height*.42),14,24)
+        assert.ok(meanCh(marginPatch,1)-meanCh(spine,1)>6,`album 左侧应呈现装订中缝阴影`)
+      }else if(paper==='xuan'){
+        // 验证右下安全角点缀微型朱砂方印（红蓝差显著且不入 l.text）
+        const tx=itemA.art.text
+        const rightMarginW=itemA.width-(tx.x+tx.width)
+        const sealZone=await sharp(itemA.path).extract({left:tx.x+tx.width+2,top:tx.y,width:Math.max(10,rightMarginW-4),height:tx.height}).removeAlpha().raw().toBuffer()
+        let cinnabarPixels=0
+        for(let i=0;i<sealZone.length;i+=3)if(sealZone[i]-sealZone[i+2]>38&&sealZone[i]>115)cinnabarPixels++
+        assert.ok(cinnabarPixels>=12,`xuan 页脚右下安全角应存在微型朱砂印记，实测 ${cinnabarPixels} px`)
+      }
+    }
+
+    // 5 种纸基任意两两均应呈现显著像素差异
+    for(let i=0;i<ART_PAPER_IDS.length;i++){
+      for(let j=i+1;j<ART_PAPER_IDS.length;j++){
+        const a=ART_PAPER_IDS[i],b=ART_PAPER_IDS[j]
+        const diffFull=meanDiff(landOutputs[a],landOutputs[b])
+        const diffMargin=meanDiff(landPapers[a],landPapers[b])
+        assert.ok(diffFull>1.2||diffMargin>3.0,`${a} 与 ${b} 必须呈现显著材质与色彩差异 (full=${diffFull.toFixed(2)}, margin=${diffMargin.toFixed(2)})`)
+      }
+    }
+
+    // 竖幅 side-by-side 布局 + proof 快速模式 + P3 ICC 兼容性检查
+    for(const paper of ['postcard','album','cotton','xuan']){
+      const outP=path.join(tmp,'port-'+paper)
+      const planP=await makePlan(fPort,{profile:'art',artPaper:paper,artStyle:3,artExtend:2,workTitle:'雪谷微光',artColorLabels:true},outP)
+      const resP=await execute(planP)
+      const itemP=(await read(resP.manifest)).items[0].outputs.art
+      assert.equal(itemP.art.layout,'side-by-side')
+      assert.equal(itemP.art.paper,paper)
+      const p=itemP.photoRects[0]
+      assert.ok(meanDiff(await patch(fPort,250,350,12,12),await patch(itemP.path,p.x+250,p.y+350,12,12))<6,`竖幅 ${paper} 照片区 1:1 保真`)
+    }
+
+    const proofDir=path.join(tmp,'proof')
+    const p3File=path.join(tmp,'p3.jpg')
+    await sharp(scenery(28)).resize(640,440).withIccProfile('p3').jpeg({quality:95}).toFile(p3File)
+    const proofRes=await renderArt([{path:p3File,width:640,height:440,exif:{}}],{artPaper:'cotton',preserveIcc:true,artColorLabels:true,workTitle:'P3 Cotton'},proofDir,'p3',tmp,undefined,true)
+    assert.equal(proofRes.art.paper,'cotton')
+    assert.equal(proofRes.art.impl,'art-5.1')
+    assert.ok((await sharp(proofRes.path).metadata()).icc,'preserveIcc 下应保留源 P3 ICC')
   }finally{await fs.rm(tmp,{recursive:true,force:true,maxRetries:6,retryDelay:150})}
 })

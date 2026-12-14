@@ -31,7 +31,6 @@ export function SteppedIntensitySlider({
   defaultValue,
   options,
   anchors,
-  icon,
   isOverridden = false,
   canReset,
   onChange,
@@ -50,12 +49,12 @@ export function SteppedIntensitySlider({
   const resetEnabled = canReset ?? (value !== defaultValue || isOverridden)
   const minVal = options[0]?.value ?? 0
   const maxVal = options[count - 1]?.value ?? 0
+  const pad = 4
 
   function pickFromClientX(clientX: number) {
     const el = trackRef.current
     if (!el || count <= 1) return
     const rect = el.getBoundingClientRect()
-    const pad = 12
     const span = Math.max(1, rect.width - pad * 2)
     const ratio = clamp((clientX - (rect.left + pad)) / span, 0, 1)
     const nextIdx = Math.round(ratio * (count - 1))
@@ -105,33 +104,34 @@ export function SteppedIntensitySlider({
     if (next && next.value !== value) onChange(next.value)
   }
 
-  const posCss = `calc(${pct * 100}% + ${12 - pct * 24}px)`
+  const posCss = `calc(${pct * 100}% + ${pad - pct * pad * 2}px)`
 
   return (
     <div
-      className="stepCard"
+      className="stepRow"
       data-step-slider={fieldKey}
       data-step-value={String(current.value)}
     >
-      <div className="stepHeader">
-        <span className="stepIcon" aria-hidden="true">
-          {icon}
+      <div className="stepTop">
+        <span className="stepLabel" title={current.hint}>
+          {label}
         </span>
-        <div className="stepTitles" title={current.hint}>
-          <div className="stepCurrent">{current.label}</div>
-          <div className="stepSub">
-            {label} · {current.value} / {maxVal} {zh.stepUnit}
-          </div>
-        </div>
+        <span className="stepCurrent" title={current.hint}>
+          {current.label}
+          <span className="stepCount">
+            {' '}
+            · {current.value} / {maxVal}
+          </span>
+        </span>
         <button
           type="button"
-          className={'stepReset ' + (resetEnabled ? 'active' : '')}
+          className={'inherit stepReset ' + (resetEnabled ? 'set active' : '')}
           disabled={!resetEnabled}
           title={isOverridden ? zh.override : zh.reset}
           aria-label={`${zh.reset}${label}`}
           onClick={onReset}
         >
-          <RotateCcw size={13} />
+          <RotateCcw size={11} />
         </button>
       </div>
 
@@ -151,10 +151,12 @@ export function SteppedIntensitySlider({
         onPointerCancel={stopDrag}
         onKeyDown={onKeyDown}
       >
-        <div
-          className={'stepFill ' + (currentIdx === count - 1 ? 'full' : '')}
-          style={{ width: currentIdx === count - 1 ? '100%' : posCss }}
-        />
+        <div className="stepRail">
+          <div
+            className={'stepFill ' + (currentIdx === count - 1 ? 'full' : '')}
+            style={{ width: currentIdx === count - 1 ? '100%' : posCss }}
+          />
+        </div>
         {options.map((opt, i) => {
           const tickPct = count > 1 ? i / (count - 1) : 0
           return (
@@ -167,7 +169,7 @@ export function SteppedIntensitySlider({
                 'stepTick ' +
                 (i < currentIdx ? 'passed' : i === currentIdx ? 'active' : 'upcoming')
               }
-              style={{ left: `calc(${tickPct * 100}% + ${12 - tickPct * 24}px)` }}
+              style={{ left: `calc(${tickPct * 100}% + ${pad - tickPct * pad * 2}px)` }}
             />
           )
         })}
@@ -232,6 +234,7 @@ export function DarkroomSlider({
   const [dragging, setDragging] = useState(false)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
+  const pad = 3
 
   const formatValue = (v: number) => {
     const num = precision > 0 ? v.toFixed(precision) : String(Math.round(v))
@@ -269,13 +272,16 @@ export function DarkroomSlider({
   }, [editing])
 
   const ratio = toRatio(value)
-  const canReset = !!onReset && (canResetProp ?? (compact ? Math.abs(value - defaultValue) > 1e-6 : isOverridden))
+  const canReset =
+    !!onReset && (canResetProp ?? (compact ? Math.abs(value - defaultValue) > 1e-6 : isOverridden))
+  const posCss = `calc(${ratio * 100}% + ${pad - ratio * pad * 2}px)`
 
   function updateFromClientX(clientX: number) {
     const el = trackRef.current
     if (!el) return
     const rect = el.getBoundingClientRect()
-    const r = clamp((clientX - rect.left) / Math.max(1, rect.width), 0, 1)
+    const span = Math.max(1, rect.width - pad * 2)
+    const r = clamp((clientX - (rect.left + pad)) / span, 0, 1)
     const next = quantize(fromRatio(r))
     if (Math.abs(next - value) > 1e-9) onChange(next)
   }
@@ -337,8 +343,7 @@ export function DarkroomSlider({
     onChange(next)
   }
 
-  const fillClass =
-    'dkFill ' + (isLinked && !isOverridden ? 'linked' : 'active')
+  const fillClass = 'dkFill ' + (isLinked && !isOverridden ? 'linked' : 'active')
 
   const valueSlot = (
     <div className="dkValSlot" data-slider-value={fieldKey}>
@@ -397,11 +402,11 @@ export function DarkroomSlider({
       onKeyDown={onTrackKeyDown}
     >
       <div className="dkRail">
-        <div className={fillClass} style={{ width: `${ratio * 100}%` }} />
+        <div className={fillClass} style={{ width: ratio >= 1 ? '100%' : posCss }} />
       </div>
       <div
         className={'dkThumb ' + (dragging ? 'dragging' : '')}
-        style={{ left: `${ratio * 100}%` }}
+        style={{ left: posCss }}
         aria-hidden="true"
       />
     </div>

@@ -1,10 +1,11 @@
-// 艺术档：照片像素 1:1 直通 + art-5.0 程序化厚涂油画（保边底稿归纳 / 卷曲流场 / 1–5 档写意 / 0–4 档山脉河流云雾破界延展）
+// 艺术档：照片像素 1:1 直通 + art-5.1 五种纸基材质与程序化厚涂油画（保边底稿归纳 / 卷曲流场 / 1–5 档写意 / 0–4 档山脉河流云雾破界延展）
 import {createHash} from 'node:crypto'
 import * as themeMod from './theme.mjs'
 const fontSpec=themeMod.fontSpec||(spec=>spec)
 import {paletteOf} from './palette.mjs'
 import {buildOrganicField} from './art-silhouette.mjs'
 import {resolveArtRecipe} from './document/art-presets.mjs'
+import {getPaperSpec,buildPaperBase,buildGrainTile,buildPaperDecorLayers} from './art-papers.mjs'
 import sharp from 'sharp'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -13,9 +14,7 @@ import {captionFor} from './overlay.mjs'
 import {outputExif} from './exif.mjs'
 import {jpegWithExif} from './renderer.mjs'
 
-export const ART_IMPL='art-5.0'
-const PAPER=[245,234,212],PAPER_AGE=[10,14,20]
-const INK='#3E2B1D',MUTED='#69523D'
+export const ART_IMPL='art-5.1'
 const PAINT_MAX_EDGE=7680,SEED=20261212
 
 function fitSize(width,height,maxWidth,maxHeight){
@@ -438,7 +437,7 @@ function envelope(src,w,h,seed){
   }
   return edge
 }
-async function paintOil(src,w,h,guide=[],edgeMode='organic',pad={left:0,right:0,top:0,bottom:0},signal,recipe=resolveArtRecipe({}),kScale=1){
+async function paintOil(src,w,h,guide=[],edgeMode='organic',pad={left:0,right:0,top:0,bottom:0},signal,recipe=resolveArtRecipe({}),kScale=1,paperSpec=getPaperSpec(recipe.paper)){
   const seed=createHash('sha256').update(src).digest().readUInt32LE(0)
   const rnd=rng(seed),unit=Math.min(w,h),organic=edgeMode!=='vignette'
   const {style,extend,brushScale,abstraction,impasto,chroma}=recipe
@@ -587,13 +586,14 @@ async function paintOil(src,w,h,guide=[],edgeMode='organic',pad={left:0,right:0,
         // 关键防串色：山脊线附近与细窄河道主带取锐利 barrier 颜色而非大半径 blurRaw，避免深蓝天空渗进雪山
         const nearRidge=organic&&org&&org.skyConfidence>.25&&sw<.08&&n<=2&&Math.abs(v-org.skylineAt(u))<.048
         const srcRef=(nearRidge||(organic&&rb>.55&&n<=2))?barrier:ref
-        // 退淡天空区混入柔白气韵提亮，彻底消除深蓝天空在暖纸上正片叠底产生的脏蓝边
+        // 退淡天空区混入纸底柔白气韵提亮，彻底消除深蓝天空在纸面上正片叠底产生的脏边
         const lift=sMix*(.22+(1-d)*.50)
         let [c1r,c1g,c1b]=tone(srcRef[j],srcRef[j+1],srcRef[j+2],value,chroma,abstraction,rnd)
         let [c2r,c2g,c2b]=tone(srcRef[b],srcRef[b+1],srcRef[b+2],value,chroma,abstraction,rnd)
         if(lift>.02){
-          c1r+=(244-c1r)*lift;c1g+=(241-c1g)*lift;c1b+=(234-c1b)*lift
-          c2r+=(244-c2r)*lift;c2g+=(241-c2g)*lift;c2b+=(234-c2b)*lift
+          const [lr,lg,lb]=paperSpec.liftRgb
+          c1r+=(lr-c1r)*lift;c1g+=(lg-c1g)*lift;c1b+=(lb-c1b)*lift
+          c2r+=(lr-c2r)*lift;c2g+=(lg-c2g)*lift;c2b+=(lb-c2b)*lift
         }
         const alphaScale=1-sMix*(.36-.30*d)
         const thickScaleLocal=(1-sMix)*(sky?.52:1)+sMix*.28
@@ -648,7 +648,7 @@ async function paintOil(src,w,h,guide=[],edgeMode='organic',pad={left:0,right:0,
       const k=cy0*W+cx0
       return cov[k]>.20?[col[k*3],col[k*3+1],col[k*3+2]]:null
     }
-    const mixPaper=(c0,t,paperRGB=[244,236,220])=>[
+    const mixPaper=(c0,t,paperRGB=paperSpec.paintRgb)=>[
       c0[0]+(paperRGB[0]-c0[0])*t,
       c0[1]+(paperRGB[1]-c0[1])*t,
       c0[2]+(paperRGB[2]-c0[2])*t
@@ -704,8 +704,9 @@ async function paintOil(src,w,h,guide=[],edgeMode='organic',pad={left:0,right:0,
             const py=farTop+vf*localH
             const wid=Math.max(3.5,cellStep*2.0),len=Math.max(6,wid*2.3)
             const ang=Math.atan2(localH*.28,m.nx*reachX*.65)+(rnd()-.5)*.24
-            const cA=mixPaper(farTint,.30+.60*tOut,[238,236,228])
-            const rOut=tailStroke(ctx,px-m.nx*len*.25,py,ang,len,wid,cA[0],cA[1],cA[2],240,236,224,(.30-.22*tOut)*fadeIn*m.strength,.16,.52+.34*tOut,rnd,.55,false,.56)
+            const cA=mixPaper(farTint,.30+.60*tOut,paperSpec.farPaperRgb)
+            const [ftr,ftg,ftb]=paperSpec.farTailRgb
+            const rOut=tailStroke(ctx,px-m.nx*len*.25,py,ang,len,wid,cA[0],cA[1],cA[2],ftr,ftg,ftb,(.30-.22*tOut)*fadeIn*m.strength,.16,.52+.34*tOut,rnd,.55,false,.56)
             if(rOut>maxReach)maxReach=rOut
           }
         }
@@ -875,7 +876,7 @@ async function paintOil(src,w,h,guide=[],edgeMode='organic',pad={left:0,right:0,
       const edgeX=cl.side==='left'?padL:padL+w-1
       const inX=edgeX-cl.nx*Math.max(6,Math.round(w*.055))
       const inY=padT+Math.min(h-1,Math.max(0,Math.round(cl.v*h)))
-      const cBase=mixPaper(tone(...cl.color,1.02,chroma,abstraction),.38,[246,240,229])
+      const cBase=mixPaper(tone(...cl.color,1.02,chroma,abstraction),.38,paperSpec.cloudRgb)
       const reach=avail*(activeExtend>=4?.84:activeExtend===3?.72:.60)*(.78+.22*cl.strength)+Math.abs(edgeX-inX)
       const bandWid=Math.max(10,cl.widthFrac*h*.52)
       const nWisps=activeExtend>=3?9:6
@@ -886,7 +887,8 @@ async function paintOil(src,w,h,guide=[],edgeMode='organic',pad={left:0,right:0,
         const wy=inY+uK*bandWid,wx=inX-cl.nx*(rnd()*unit*.025)
         const baseAng=(cl.nx>0?0:Math.PI)+(rnd()-.5)*.16
         const len=reach*(.45+.52*bell)*(.80+.28*rnd()),wid=Math.max(3,unit*.032*(.6+.5*rnd())*brushExt)
-        const rC=tailStroke(ctx,wx,wy,baseAng,len,wid,cBase[0],cBase[1],cBase[2],246,240,229,(.32*bell)*cl.strength,.14,.58+.26*rnd(),rnd,.52,false,.56)
+        const [clr,clg,clb]=paperSpec.cloudRgb
+        const rC=tailStroke(ctx,wx,wy,baseAng,len,wid,cBase[0],cBase[1],cBase[2],clr,clg,clb,(.32*bell)*cl.strength,.14,.58+.26*rnd(),rnd,.52,false,.56)
         if(rC>maxReach)maxReach=rC
       }
       if(maxReach>1)extensions.push({kind:'cloud_drift',side:cl.side,reachPx:Math.round(maxReach/kScale),originUv:[Number(cl.u.toFixed(4)),Number(cl.v.toFixed(4))]})
@@ -970,65 +972,6 @@ async function multiplyLayer(cov,hgt,paint,w,h,organic=true,impasto=60){
   }
   return mul
 }
-// 亚麻油画布底层：暖亚麻底色 + 经纬亚麻粗细条纹（slub bands）+ 手刷底料笔痕 + 边缘做旧包浆
-function paperBase(cardWidth,cardHeight,edge=1280){
-  const scale=Math.min(1,edge/Math.max(cardWidth,cardHeight))
-  const width=Math.max(1,Math.round(cardWidth*scale)),height=Math.max(1,Math.round(cardHeight*scale))
-  const data=Buffer.alloc(width*height*3)
-  for(let y=0;y<height;y++){
-    const ny=(y+.5)/height
-    const weftSlub=(vnoise(1.7,ny*42,64,SEED+27)-.5)*5.2+(vnoise(3.1,ny*120,128,SEED+29)-.5)*2.6
-    for(let x=0;x<width;x++){
-      const nx=(x+.5)/width
-      const distance=Math.min(nx,ny,1-nx,1-ny)
-      const rim=Math.max(0,1-distance/.14)
-      const age=rim*rim*(3-2*rim)*(.52+.60*vnoise(nx*14,ny*14,64,SEED+4))
-      // 柔和的画布纵向与横向亚麻纱线条纹（自然粗细起伏，非呆板机械格子）
-      const warpSlub=(vnoise(nx*48,ny*1.8,64,SEED+21)-.5)*6.2+(vnoise(nx*138,ny*4.5,128,SEED+23)-.5)*2.8
-      const gessoSweep=(vnoise(nx*9.5,ny*3.2,32,SEED+33)-.5)*6.8+(vnoise(nx*24,ny*7.5,64,SEED+35)-.5)*3.4
-      const cloud=(vnoise(nx*11,ny*11,64,SEED)-.5)*9.5+(vnoise(nx*32,ny*32,128,SEED+1)-.5)*4.5
-      const wash=(vnoise(nx*3.6,ny*3.1,32,SEED+13)-.35)*5.2
-      const stripe=warpSlub+weftSlub*.85+gessoSweep*.65
-      const i=(y*width+x)*3
-      for(let ch=0;ch<3;ch++){
-        // 条纹与底料微暗处略偏暖亚麻褐，亮处偏象牙白，强化画布立体感
-        const toneBias=ch===0?.92:ch===1?1.0:1.12
-        const v=PAPER[ch]+cloud*.52+stripe*toneBias*.68-age*PAPER_AGE[ch]*.86-ch*wash*.58
-        data[i+ch]=v<0?0:v>255?255:Math.round(v)
-      }
-    }
-  }
-  return {data,raw:{width,height,channels:3}}
-}
-// 真实亚麻经纬交织微肌理（按成品宽度自适应织距，兼顾预览与 1:1 大图观感）
-function grainTile(size,cardWidth=2400){
-  const target=Math.max(4,Math.round(cardWidth/380))
-  let pitch=4
-  while(pitch*2<=Math.min(32,size/4)&&pitch*2<=target)pitch*=2
-  const cells=Math.max(2,Math.round(size/pitch))
-  const buf=Buffer.alloc(size*size*3)
-  for(let y=0;y<size;y++){
-    const cy=Math.floor(y/pitch),ty=(y%pitch)/pitch
-    const wy=Math.sin(ty*Math.PI)
-    const slubY=vnoise(1.3,cy/2.5,cells,SEED+43)
-    for(let x=0;x<size;x++){
-      const cx=Math.floor(x/pitch),tx=(x%pitch)/pitch
-      const wx=Math.sin(tx*Math.PI)
-      const slubX=vnoise(cx/2.5,2.7,cells,SEED+41)
-      // 经纬一压一挑交织起伏 + 纱线节结 + 细麻齿颗粒
-      const odd=(cx+cy)&1
-      const weave=odd?(wx*.72+wy*.28):(wy*.72+wx*.28)
-      const slub=Math.abs(slubX-.5)*.6+Math.abs(slubY-.5)*.5
-      const fine=vnoise(x/2,y/2,Math.max(1,size/2),SEED+7)*.55+hash2(x+SEED,y)*.45
-      const k=1-(.046*(1-weave)+.028*slub+.014*fine)
-      const i=(y*size+x)*3
-      buf[i]=Math.round(255*k)
-      buf[i+1]=Math.round(255*k*.995)
-      buf[i+2]=Math.round(255*k*.984)
-    }
-  }
-  return buf
-}
 function titleLines(ctx,title,width){
   if(!title)return []
   if(ctx.measureText(title).width<=width)return [title]
@@ -1046,12 +989,12 @@ function titleLines(ctx,title,width){
   }
   return lines
 }
-
-function textBlock(rect,info,layout,labels){
+function textBlock(rect,info,layout,labels,paperSpec=getPaperSpec('linen')){
   const {width,height}=rect
   const canvas=createCanvas(width,height),ctx=canvas.getContext('2d')
   ctx.textBaseline='alphabetic'
   const paired=layout==='side-by-side',captionWidth=width*(paired?1:.564)
+  const inkColor=paperSpec.inkHex,mutedColor=paperSpec.mutedHex
   const font=(size,italic)=>{ctx.font=fontSpec((italic?'italic ':'')+size+'px FFSerif, FFSans')}
   const lines=[],swatches=[]
   let y=0
@@ -1091,7 +1034,7 @@ function textBlock(rect,info,layout,labels){
     ctx.save()
     ctx.translate(0,textStart);ctx.scale(scale,scale)
     font(row.size,row.italic)
-    ctx.fillStyle=row.kind==='title'?INK:MUTED
+    ctx.fillStyle=row.kind==='title'?inkColor:mutedColor
     ctx.fillText(row.text,row.x,row.baseline)
     ctx.restore()
     for(const k of ['top','bottom','baseline'])row[k]=row[k]*scale+textStart
@@ -1103,7 +1046,7 @@ function textBlock(rect,info,layout,labels){
   ctx.save();ctx.translate(paletteX,paletteY);ctx.scale(scale,scale)
   const write=(str,x,y,size,max,mono=false)=>{
     ctx.font=fontSpec(size+'px '+(mono?'FFMono':'FFSerif')+', FFSans')
-    ctx.fillStyle=MUTED;ctx.fillText(str,x,y,max)
+    ctx.fillStyle=mutedColor;ctx.fillText(str,x,y,max)
   }
   if(labels)write('COLOR NOTES',0,paletteWidth*.06,paletteWidth*.035,paletteWidth,true)
   const top=labels?paletteWidth*.112:0
@@ -1118,7 +1061,13 @@ function textBlock(rect,info,layout,labels){
     }
   }
   ctx.restore()
-  return {png:canvas.toBuffer('image/png'),typesetting:{lines,swatches,labels}}
+  const typesetInfo={
+    labels,paired,scale,paletteX,paletteWidth,
+    paletteTop:paletteY,paletteBottom:paletteY+paletteH*scale,
+    textMaxX:captionWidth*.984*scale,
+    textGroupBottom:lines.length?lines.at(-1).bottom:0
+  }
+  return {png:canvas.toBuffer('image/png'),typesetting:{lines,swatches,labels},typesetInfo}
 }
 export async function renderArt(images,o,dir,stem,temp,signal,proof=false){
   const start=performance.now(),a=images[0],l=artLayout(a,o),warnings=[...l.warnings]
@@ -1131,6 +1080,7 @@ export async function renderArt(images,o,dir,stem,temp,signal,proof=false){
     let icc='srgb'
     if(keep){icc=path.join(work,'source.icc');await fs.writeFile(icc,meta.icc)}
     const toWorking=async(buf,info)=>keep?sharp(buf,{raw:info}).withIccProfile(icc,{attach:false}).raw({depth:'uchar'}).toBuffer():buf
+    const toWorkingPng=async pngBuf=>keep?sharp(pngBuf).withIccProfile(icc,{attach:false}).png().toBuffer():pngBuf
     // 照片：像素原样直通，只有触及上限才缩放
     let photo=sharp(a.path,{limitInputPixels:false,ignoreIcc:keep}).rotate()
     if(l.photo.width!==a.width||l.photo.height!==a.height)photo=photo.resize(l.photo.width,l.photo.height,{fit:'fill',kernel:'lanczos3'})
@@ -1149,6 +1099,7 @@ export async function renderArt(images,o,dir,stem,temp,signal,proof=false){
     }else paintSrc=paintSrc.autoOrient()
     // Interactive proofs use the same brushes on a 256px max-edge working grid.
     const recipe=resolveArtRecipe(o)
+    const paperSpec=getPaperSpec(recipe.paper)
     const k=proof?Math.min(1,256/Math.max(w,h)):1
     const pw=Math.max(1,Math.round(w*k)),ph=Math.max(1,Math.round(h*k))
     const src=await paintSrc.resize(pw,ph,{fit:'fill'}).removeAlpha().toColourspace('srgb').raw({depth:'uchar'}).toBuffer()
@@ -1169,7 +1120,7 @@ export async function renderArt(images,o,dir,stem,temp,signal,proof=false){
     }:{left:0,right:0,top:0,bottom:0}
     signal?.throwIfAborted()
     const inset=Object.fromEntries(Object.entries(bleedPad).map(([name,value])=>[name,Math.round(value*k)]))
-    const {col,cov,hgt,seed,W,H,extensions}=await paintOil(src,pw,ph,o.artGuide,edgeMode,inset,signal,recipe,k)
+    const {col,cov,hgt,seed,W,H,extensions}=await paintOil(src,pw,ph,o.artGuide,edgeMode,inset,signal,recipe,k,paperSpec)
     const pad=bleedPad
     signal?.throwIfAborted()
     let paint=Buffer.alloc(W*H*3)
@@ -1180,41 +1131,29 @@ export async function renderArt(images,o,dir,stem,temp,signal,proof=false){
     signal?.throwIfAborted()
     const outW=w+pad.left+pad.right,outH=h+pad.top+pad.bottom
     if(k<1)mul=await sharp(mul,{raw:{width:W,height:H,channels:3}}).resize(outW,outH,{fit:'fill'}).raw().toBuffer()
-    const paper=paperBase(l.width,l.height,proof?320:1280)
+    const paper=buildPaperBase(recipe.paper,l.width,l.height,proof?320:1280)
     let bg=sharp(paper.data,{raw:paper.raw})
     bg=sharp(await bg.withIccProfile(icc).png().toBuffer(),{ignoreIcc:keep})
     const grainSize=Math.min(proof?128:512,2**Math.floor(Math.log2(Math.min(l.width,l.height))))
-    const grain=await toWorking(grainTile(grainSize,l.width),{width:grainSize,height:grainSize,channels:3})
+    const grain=await toWorking(buildGrainTile(recipe.paper,grainSize,l.width),{width:grainSize,height:grainSize,channels:3})
     const info={title:o.workTitle??captionFor(a,o),location:o.artLocation||'',date:o.artDate??a.exif?.dateTimeOriginal?.slice(0,10)??'',notes:o.artNotes||'',palette:await paletteOf(a.path,crop,o.artAccent)}
-    const {png:textPng,typesetting}=textBlock(l.text,info,l.layout,!!o.artColorLabels)
+    const {png:textPng,typesetting,typesetInfo}=textBlock(l.text,info,l.layout,!!o.artColorLabels,paperSpec)
     const solid=async(width,height,color)=>{
       const buf=Buffer.alloc(width*height*3)
       for(let i=0;i<buf.length;i+=3){buf[i]=color[0];buf[i+1]=color[1];buf[i+2]=color[2]}
       return toWorking(buf,{width,height,channels:3})
     }
     const raw=(width,height)=>({width,height,channels:3})
-    const photoWidth=l.photo.width
-    const innerWeight=Math.max(1,Math.round(photoWidth*.00065)),innerGap=Math.max(1,Math.round(photoWidth*.002))
-    const frame=[]
-    for(const [gap,weight,color] of (crop?[]:[[innerGap,innerWeight,[168,150,128]]])){
-      const extra=gap+weight
-      if(extra>Math.min(l.photo.x,l.photo.y))continue
-      const x=l.photo.x-extra,y=l.photo.y-extra
-      const width=photoWidth+2*extra,height=l.photo.height+2*extra
-      const horizontal=await solid(width,weight,color),vertical=await solid(weight,height,color)
-      frame.push(
-        {input:horizontal,raw:raw(width,weight),left:x,top:y},
-        {input:horizontal,raw:raw(width,weight),left:x,top:y+height-weight},
-        {input:vertical,raw:raw(weight,height),left:x,top:y},
-        {input:vertical,raw:raw(weight,height),left:x+width-weight,top:y}
-      )
-    }
+    const frameNo=o.frameNumbers?.[0]||(o.frameNo&&!['auto','none'].includes(o.frameNo)?o.frameNo:String(o.frameStart??1).padStart(2,'0')+'A')
+    const decorLayers=await buildPaperDecorLayers(recipe.paper,{
+      layout:l,painting,bleed:pad,crop,info,typesetInfo,frameNo,proof,solid,toWorkingPng
+    })
     const layers=[
       {input:grain,raw:raw(grainSize,grainSize),tile:true,blend:'multiply'},
       {input:mul,raw:raw(outW,outH),left:painting.x-pad.left,top:painting.y-pad.top,blend:'multiply'},
       {input:photoRaw,raw:raw(l.photo.width,l.photo.height),left:l.photo.x,top:l.photo.y},
-      ...frame,
-      {input:keep?await sharp(textPng).withIccProfile(icc,{attach:false}).png().toBuffer():textPng,left:l.text.x,top:l.text.y}
+      ...decorLayers,
+      {input:await toWorkingPng(textPng),left:l.text.x,top:l.text.y}
     ]
     const composite=bg.resize(l.width,l.height,{fit:'fill',kernel:'cubic'}).composite(layers)
     const target=keep?composite.keepIccProfile():composite.withIccProfile('srgb')
@@ -1228,7 +1167,7 @@ export async function renderArt(images,o,dir,stem,temp,signal,proof=false){
     return {path:output,width:l.width,height:l.height,photoScale:l.scale,scaleApplied:l.scale,photoRects:[l.photo],cardRect:null,
       style:'art',quality,overlayMode:'canvas',labels:[info.title,info.location,info.date,info.notes].filter(Boolean),
       logoRect:null,sequenceFrames:[],warnings,bytes:(await fs.stat(output)).size,elapsedMs:Math.round(performance.now()-start),
-      art:{impl:ART_IMPL,style:recipe.style,extend:recipe.extend,recipe,extensions,edge:edgeMode,bleed:pad,title:info.title,location:info.location,date:info.date,notes:info.notes,palette:info.palette,
+      art:{impl:ART_IMPL,paper:recipe.paper,style:recipe.style,extend:recipe.extend,recipe,extensions,edge:edgeMode,bleed:pad,title:info.title,location:info.location,date:info.date,notes:info.notes,palette:info.palette,
         layout:l.layout,painting,slot,seed,guide:o.artGuide,typesetting,text:l.text,workSize:[pw,ph],subject:crop}}
   }finally{await fs.rm(work,{force:true,recursive:true,maxRetries:5,retryDelay:120})}
 }

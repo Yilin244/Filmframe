@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react'
 import {Scan,Frame,ImagePlus,FolderOpen,Maximize2,AlertTriangle} from 'lucide-react'
 import {actions,active,run,usePlanStore,effective} from '../store/planStore'
-import {usePreviewStore,preview} from '../store/previewStore'
+import {usePreviewStore,preview,type InspectorTab} from '../store/previewStore'
 import {deliveryProfiles,canPreviewOverview} from '@filmframe/core/document'
 import {useProof} from '../store/useProof'
 import {zh,valueLabel} from '../i18n/zh-CN'
@@ -11,15 +11,15 @@ import {DarkroomSlider} from './Sliders'
 import type {Geometry,Profile} from '../../../shared/types'
 
 function Lines({layout:l}:{layout:Geometry}){
- const list=[l.cardRect,...l.photoRects,l.art?.painting,l.art?.text,...(!l.art?l.editorial?.items?.map(d=>d.rect)||[]:[])]
+ const list=[l.cardRect,...l.photoRects,l.art?.painting,l.art?.text,l.abstract?.artworkRect,l.abstract?.textRect,...(!l.art&&!l.abstract?l.editorial?.items?.map(d=>d.rect)||[]:[])]
  return <svg className="lines" preserveAspectRatio="none" viewBox={'0 0 '+l.width+' '+l.height}>
   {list.map((item,i)=>{
     const r=item
-    return r&&r.width?<rect key={i} x={r.x} y={r.y} width={r.width} height={r.height} vectorEffect="non-scaling-stroke" fill="none" stroke={i?'#4C9AFF':'#E4E4E4'} strokeDasharray="5 4"/>:null
+    return r&&r.width?<rect key={i} x={r.x} y={r.y} width={r.width} height={r.height} vectorEffect="non-scaling-stroke" fill="none" stroke={i?'#D6D8DC':'#E4E4E4'} strokeDasharray="5 4"/>:null
   })}
  </svg>
 }
-const profiles:Profile[]=['video','master','art']
+const profiles:Profile[]=['master','video','art','abstract']
 export function StageViewport(){
  useProof()
  const s=usePlanStore(),job=active(s),p=usePreviewStore(),a=job&&s.photos[job.sources[0]],o=effective(s)
@@ -46,11 +46,25 @@ export function StageViewport(){
  const overview=p.activeProfile==='video'&&canPreviewOverview(a,o,spread)
  useEffect(()=>{if(!overview&&p.letterbox)preview({letterbox:false})},[overview,p.letterbox])
  const delivery=deliveryProfiles(o)
+ const multiDeliver=Array.isArray(o.deliverProfiles)&&o.deliverProfiles.length>0
+
+ function selectStageProfile(v:Profile){
+  const nextTab:InspectorTab=v==='art'?'oil':v==='abstract'?'abstract':'mount'
+  if(!multiDeliver&&o.profile!==v){
+    actions.change({profile:v},p.scopeGlobal&&!job?.profile)
+  }
+  preview({activeProfile:v,viewMode:'preview',letterbox:false,inspectorTab:nextTab})
+ }
+
  if(!a||!job)return <main className="stage empty">
   <div className="dropCard">
-   <div className="negative"><Frame size={64} strokeWidth={1}/><ImagePlus size={28}/></div>
+   <span className="vfCorner tl" aria-hidden="true"/>
+   <span className="vfCorner tr" aria-hidden="true"/>
+   <span className="vfCorner bl" aria-hidden="true"/>
+   <span className="vfCorner br" aria-hidden="true"/>
+   <div className="negative"><Frame size={48} strokeWidth={1}/><ImagePlus size={20} strokeWidth={1.5}/></div>
    <h1>{s.busy?zh.opening:zh.empty}</h1><p>{zh.emptyHint}</p>
-   <div className="flex gap-2 justify-center my-6"><button className="primaryBtn" onClick={run(()=>actions.pick())}><ImagePlus/>{zh.choose}</button><button className="outlineBtn" onClick={run(()=>actions.pick(true))}><FolderOpen/>{zh.chooseFolder}</button></div>
+   <div className="flex gap-2 justify-center my-5"><button className="primaryBtn" onClick={run(()=>actions.pick())}><ImagePlus/>{zh.choose}</button><button className="outlineBtn" onClick={run(()=>actions.pick(true))}><FolderOpen/>{zh.chooseFolder}</button></div>
    <small>{zh.types}</small>
   </div></main>
  const warnings=[...new Set([...(p.dryRunData?.warnings||[]),...(p.previewMeta?.warnings||[])])].filter(w=>!w.includes('长边触及上限')||p.dryRunData?.warnings.includes(w))
@@ -58,7 +72,7 @@ export function StageViewport(){
  const fitPct=Math.min(400,Math.max(10,fit*100))
  return <main className="stage">
    <div className="tools">
-    <nav className="seg">{profiles.map(v=><button key={v} data-profile={v} aria-label={valueLabel(v)} disabled={v==='art'&&spread} aria-pressed={v===p.activeProfile} onClick={()=>preview({activeProfile:v,viewMode:'preview',letterbox:false,...(v==='art'?{inspectorTab:'oil'}:{})})}>{valueLabel(v)}{delivery.includes(v)&&<i className="delivers" aria-hidden="true" title={zh.deliverDot}/>}</button>)}</nav>
+    <nav className="seg">{profiles.map(v=><button key={v} data-profile={v} aria-label={valueLabel(v)} disabled={(v==='art'||v==='abstract')&&spread} aria-pressed={v===p.activeProfile} onClick={()=>selectStageProfile(v)}>{valueLabel(v)}{delivery.includes(v)&&<i className="delivers" aria-hidden="true" title={zh.deliverDot}/>}</button>)}</nav>
     {overview&&<nav className="seg">{[false,true].map(v=><button key={String(v)} aria-pressed={p.letterbox===v} onClick={()=>preview({letterbox:v})}>{v?zh.overview:zh.normal}</button>)}</nav>}
     {p.activeProfile==='art'&&<nav className="seg">{(['preview','annotate'] as const).map(v=><button key={v} aria-pressed={p.viewMode===v} onClick={()=>preview({viewMode:v})}>{v==='preview'?zh.proof:zh.annotate}</button>)}</nav>}
     <div className="flex-1"/>
@@ -66,8 +80,6 @@ export function StageViewport(){
     <button className="mono" aria-pressed={p.zoom===1} onClick={()=>zoom(1)}>100%</button>
     <button aria-pressed={p.showGuides} disabled={annotating} title={zh.guides} onClick={()=>preview({showGuides:!p.showGuides})}><Scan/></button>
    </div>
-   {!delivery.includes(p.activeProfile)&&<div className="previewNote">{zh.previewOnly}{valueLabel(p.activeProfile)} · {zh.still}{valueLabel(o.profile||'both')}
-     <button onClick={()=>actions.change({profile:p.activeProfile})}>{zh.switchDelivery}{valueLabel(p.activeProfile)}</button></div>}
    {annotating&&<Brushes tool={tool} choose={choose}/>}
    <div className="viewport" ref={viewport}
     onWheel={e=>zoom(Math.min(4,Math.max(0.1,scale*Math.exp(-e.deltaY*.0015))))}

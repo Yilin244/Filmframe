@@ -1,6 +1,6 @@
 {
   "name": "@filmframe/desktop",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "FilmFrame Studio · 本地摄影暗房",
   "author": "FilmFrame contributors",
   "private": true,
@@ -14,6 +14,7 @@
     "test:e2e": "node tests/e2e.mjs",
     "test:v011": "node tests/v011.mjs",
     "test:v020": "node tests/v020.mjs",
+    "test:v030": "node tests/v030.mjs",
     "test:experience": "node tests/experience.mjs",
     "test:ipc": "node tests/ipc.mjs",
     "test:drop": "node tests/drop.mjs",

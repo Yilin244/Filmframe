@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import sharp from 'sharp'
 import {hashFile,detectSubject,samplePalette} from '@filmframe/core'
 const {app,page,dir,source,output,photos,asset,dialog,errors}=await launch(process.argv[2])
-const log=path.resolve('../../logs/v020',process.argv[2]?'packaged':'desktop')
+const log=path.resolve('../../logs/v030',process.argv[2]?'packaged':'desktop')
 await fs.mkdir(log,{recursive:true})
 const snap=async name=>page.screenshot({path:path.join(log,name+'.jpg'),quality:90,type:'jpeg'})
 const button=name=>page.getByRole('button',{name,exact:true})
@@ -123,15 +123,15 @@ try{
  const {sequenceFrames:s,path:f}=spread.outputs.video
  assert.equal(s.length,2);assert.equal(await hashFile(s[1]),await hashFile(f));assert.notEqual(await hashFile(s[0]),await hashFile(f))
  console.log('C PASS',s.length,spread.recommendedMotion)
- await tiles.first().click();await toolTab('delivery');await seg('profile','master')
- await toolTab('mount');await page.locator('[data-style=minimal]').click()
+ await tiles.first().click();await toolTab('mount');await page.locator('[data-style=minimal]').click()
  await seg('theme','chalk');await seg('bg','solid')
- await toolTab('editorial')
- await dialog(asset);await click('绑定透明 PNG / WebP')
+ await toolTab('abstract')
+ await dialog(asset);await click('选择透明图')
  await page.locator('.binding').waitFor()
  const mapFile=path.join(dir,'editorial-map.json')
  await dialog(mapFile);await click('保存映射')
  await page.getByText('已保存 editorial-map.json',{exact:true}).waitFor()
+ await page.locator('[data-profile=master]').click()
  await ready()
  await snap('album')
  await click('导出当前')

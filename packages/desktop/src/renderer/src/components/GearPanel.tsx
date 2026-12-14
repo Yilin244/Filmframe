@@ -82,15 +82,21 @@ export function AbstractStatus(){
  const s=usePlanStore(),job=active(s)!,file=job.sources[0]
  const entry=mapEntry(s,file),hash=entry?.abstract?.sourceSha256||entry?.sourceSha256
  const {dryRunData:dry,error}=usePreviewStore()
+ const absInfo=dry?.abstract
  const art=dry?.editorial?.items?.find(i=>i.kind==='abstract')
- const bounds=art?.alphaBounds||s.assets[file]?.alphaBounds
- const messages=[...(dry?.editorial?.warnings||[]).map(w=>w.reason+(w.requested?' · '+w.requested.width+' × '+w.requested.height:'')),
-   ...(dry?.editorial?.reasons||[]),...(dry?.editorial?.skipped||[]).map(s=>s.reason)]
+ const bounds=absInfo?.alphaBounds||art?.alphaBounds||s.assets[file]?.alphaBounds
+ const messages=dry?.editorial
+   ?[...(dry.editorial.warnings||[]).map(w=>w.reason+(w.requested?' · '+w.requested.width+' × '+w.requested.height:'')),
+     ...(dry.editorial.reasons||[]),...(dry.editorial.skipped||[]).map(s=>s.reason)]
+   :(s.assets[file]?.warnings||[])
  if(!entry?.abstract?.image)return null
- return <>
-   <div className="binding"><span className="truncate">{basename(entry.abstract.image)}</span><button title={zh.unbind} onClick={run(()=>actions.bind(null))}><X/></button></div>
-   {bounds&&<small>α &gt; 8 · {bounds.width} × {bounds.height}{art?.scale?' · '+zh.scale+' '+(art.scale.x*100).toFixed(1)+'%':''}</small>}
+ return <div className="abstractBound">
+   <div className="binding">
+     <span className="truncate flex-1" title={entry.abstract.image}>{basename(entry.abstract.image)}</span>
+     <button type="button" className="link" title={zh.unbindAbstract} onClick={run(()=>actions.bind(null))}><X size={12}/>{zh.unbindAbstract}</button>
+   </div>
+   {bounds&&<small className="mono">α &gt; 8 · {bounds.width} × {bounds.height}{art?.scale?' · '+zh.scale+' '+(art.scale.x*100).toFixed(1)+'%':''}</small>}
    <small className={hash&&!error?'bound':'warn'} title={hash}>{hash?zh.bound+' · SHA256 '+hash.slice(0,10):zh.noBinding}</small>
    {messages.map((m,i)=><p key={i} className="warn">{m}</p>)}
- </>
+ </div>
 }

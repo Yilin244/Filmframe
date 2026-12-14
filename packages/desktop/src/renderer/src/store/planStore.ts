@@ -1,7 +1,7 @@
 import {create} from 'zustand'
 import {makeJob,patchOptions,mergeSpread,splitSpread,resetJob,reorderSpread,numberedJobs,mapEntry as matchPhoto} from '@filmframe/core/document'
-import type {Job,Photo,Plan,Options,Editorial,Capabilities,Asset,Entry,GearChange,Chapter} from '../../../shared/types'
-import {preview,usePreviewStore} from './previewStore'
+import type {Job,Photo,Plan,Options,Editorial,Capabilities,Asset,Entry,GearChange,Chapter,Profile} from '../../../shared/types'
+import {preview,usePreviewStore,type InspectorTab} from './previewStore'
 import {handleError,message,startBatch,useQueueStore,resetQueue} from './queueStore'
 import {zh,basename} from '../i18n/zh-CN'
 const api=window.filmframe
@@ -32,9 +32,38 @@ function resetWorkspace(){
   usePreviewStore.setState(usePreviewStore.getInitialState(),true)
 }
 function sync(job?:Job){
-  const profile=job?.profile||get().options.profile||'both'
-  preview({letterbox:false,activeProfile:profile==='both'?'master':profile==='art'&&job&&job.sources.length>1?'video':profile,viewMode:'preview',spreadStep:job?.sources.length||1,zoom:0,
-    subjectInfo:job?get().photos[job.sources[0]]?.subjectInfo:undefined,livePalette:undefined,error:undefined,dryRunData:undefined})
+  const s=get()
+  const o={...s.caps?.schema.defaults,...s.options,...job}
+  const spread=!!job&&job.sources.length>1
+  const multiDeliver=Array.isArray(o.deliverProfiles)&&o.deliverProfiles.length>0
+  const prev=usePreviewStore.getState()
+  const rawProfile=job?.profile||s.options.profile||'master'
+  let nextProfile:Profile=multiDeliver
+    ?prev.activeProfile
+    :rawProfile==='both'
+      ?'master'
+      :rawProfile
+  if(spread&&(nextProfile==='art'||nextProfile==='abstract')){
+    const list=Array.isArray(o.deliverProfiles)?o.deliverProfiles:[]
+    nextProfile=list.includes('master')&&!list.includes('video')?'master':'video'
+  }
+  const modeTabs:InspectorTab[]=['mount','oil','abstract']
+  let nextTab=prev.inspectorTab
+  if(!multiDeliver&&!spread&&modeTabs.includes(prev.inspectorTab)){
+    nextTab=nextProfile==='art'?'oil':nextProfile==='abstract'?'abstract':'mount'
+  }
+  preview({
+    letterbox:false,
+    activeProfile:nextProfile,
+    inspectorTab:nextTab,
+    viewMode:'preview',
+    spreadStep:job?.sources.length||1,
+    zoom:0,
+    subjectInfo:job?s.photos[job.sources[0]]?.subjectInfo:undefined,
+    livePalette:undefined,
+    error:undefined,
+    dryRunData:undefined
+  })
 }
 function edit(change:Partial<State>){set({...change,dirty:true,notice:undefined})}
 export const actions={
@@ -79,7 +108,7 @@ export const actions={
   },
   reset(global:boolean){
     const s=get()
-    if(global)edit({options:s.options.editorialMap?{editorialMap:s.options.editorialMap}:{}})
+    if(global)edit({options:{profile:'master',...(s.options.editorialMap?{editorialMap:s.options.editorialMap}:{})}})
     else edit({jobs:s.jobs.map(j=>j.id===s.activeJobId?resetJob(j):j)})
     sync(active(get()))
   },

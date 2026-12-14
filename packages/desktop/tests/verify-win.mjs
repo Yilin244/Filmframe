@@ -21,8 +21,8 @@ for(const f of ['@img/sharp-win32-x64/lib/sharp-win32-x64.node','@img/sharp-win3
 for(const f of await fs.readdir('../../assets/fonts'))await check('out/assets/fonts/'+f,'assets/fonts/'+f)
 for(const f of await fs.readdir('../core/src',{recursive:true}))if(f.endsWith('.mjs'))await check('node_modules/@filmframe/core/src/'+f,'packages/core/src/'+f)
 await check('out/main/render-worker.mjs','packages/desktop/src/main/render-worker.mjs')
-await fs.mkdir('../../logs/v020',{recursive:true})
+await fs.mkdir('../../logs/v030',{recursive:true})
 const report={exe:await sha(exe),asar:await sha(path.join(resources,'app.asar')),checks}
-await fs.writeFile('../../logs/v020/unpacked.json',JSON.stringify(report,null,2))
+await fs.writeFile('../../logs/v030/unpacked.json',JSON.stringify(report,null,2))
 console.log('verified',Object.keys(checks).length,'files, exe',report.exe,'asar',report.asar)
 execFileSync(process.execPath,['tests/ipc.mjs',exe],{stdio:'inherit',windowsHide:true,timeout:120000})

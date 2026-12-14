@@ -36,7 +36,7 @@ async function importPaths(paths){
 }
 async function task(type,p,signal,id){
   switch(type){
-    case 'caps':return {version:engine.version,art:engine.ART_IMPL,editorial:engine.EDITORIAL_IMPL,
+    case 'caps':return {version:engine.version,art:engine.ART_IMPL,abstract:engine.ABSTRACT_IMPL,editorial:engine.EDITORIAL_IMPL,
       fonts:engine.fonts,schema:engine.getOptionSchema(),thread:threadId,native:{sharp:sharp.versions.sharp,canvas:createCanvas(8,8).toBuffer('image/png').length}}
     case 'import':return importPaths(p)
     case 'inspect':return engine.inspect(p,{})
@@ -63,10 +63,10 @@ async function task(type,p,signal,id){
       const {job,plan,profile,requestId,editorialMap,planDir,frameStep,maxEdge}=p
       const ctx={editorialMapData:editorialMap,planDir,signal,letterbox:p.letterbox}
       if(type==='dry'){
-        const dry=await engine.execute({...plan,jobs:[job]},{profile},true,ctx)
+        const dry=await engine.execute({...plan,jobs:[job]},{profile,deliverProfiles:undefined},true,ctx)
         const row=dry.jobs[0],l=row[profile],editorial=row.editorial?.[profile==='art'?'master':profile]
-        return {width:l.width,height:l.height,photoRects:l.rects||[l.photo],cardRect:l.cardRect,
-          editorial,gear:row.editorial?.gear,fontSources:row.fontSources,art:row.art,frameNumbers:row.frameNumbers,warnings:[...l.warnings,...(editorial?.warnings||[]).map(w=>w.message||w.reason||w.code)]}
+        return {width:l.width,height:l.height,photoRects:l.rects||l.photoRects||[l.photo],cardRect:l.cardRect,
+          editorial,gear:row.editorial?.gear,fontSources:row.fontSources,art:row.art,abstract:row.abstract,frameNumbers:row.frameNumbers,warnings:[...(l.warnings||[]),...(editorial?.warnings||[]).map(w=>w.message||w.reason||w.code)]}
       }
       const {dataBuffer,...result}=await engine.renderPreview(job,plan.options,{...ctx,profile,maxEdge,frameStep})
       signal.throwIfAborted()

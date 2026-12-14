@@ -12,7 +12,8 @@ export function useProof(){
     preview({requestId,error:undefined,loading:false})
     if(!activeJobId||!caps)return
     const s=usePlanStore.getState()
-    const job=numbered(s).find(j=>j.id===activeJobId)!
+    const job=numbered(s).find(j=>j.id===activeJobId)
+    if(!job)return
     const q:Proof={job,profile,letterbox:profile==='video'&&letterbox&&canPreviewOverview(photos[job.sources[0]],{...caps.schema.defaults,...options,...job},job.sources.length>1),requestId,frameStep:spreadStep,plan:{options,jobs:[job],output},editorialMap}
     let live=true
     const fail=(e:Error)=>{if(live)preview({error:e.message,loading:false})}
@@ -29,7 +30,7 @@ export function useProof(){
         if(!live)return
         const image=new Image();image.src=result.url;await image.decode()
         if(live&&result.requestId===usePreviewStore.getState().requestId)
-          preview({loading:false,previewUrl:result.url,previewMeta:result,livePalette:result.art?.palette})
+          preview({loading:false,previewUrl:result.url,previewMeta:result,livePalette:result.art?.palette??result.abstract?.palette})
       }).catch(fail)
     },180)
     return ()=>{live=false;clearTimeout(timer)}

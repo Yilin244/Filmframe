@@ -46,8 +46,14 @@ export function subjectPoint([x,y],rect){
 }
 export {aspect,photoAspect,canPreviewOverview} from './aspect.mjs'
 export {normalizeKey,mapKey,mapEntry} from './matching.mjs'
+export const DELIVER_PROFILE_ORDER=['video','master','art','abstract']
 export function deliveryProfiles(o){
+  if(Array.isArray(o.deliverProfiles)&&o.deliverProfiles.length>0){
+    const set=new Set(o.deliverProfiles)
+    return DELIVER_PROFILE_ORDER.filter(p=>set.has(p))
+  }
   if(o.profile==='art')return ['master','art']
+  if(o.profile==='abstract')return ['abstract']
   if(o.profile==='both')return o.videoOnlyWhenBoth&&o.preset==='flash_montage'?['video']:['video','master']
   return [o.profile||'master']
 }
@@ -61,4 +67,5 @@ export function cleanField(key,value){
   return ['masterMaxEdge','frameNo','tag','videoBase','artDate'].includes(key)&&!value.trim()?undefined:value
 }
 export {numberedJobs} from './frames.mjs'
-export {ART_STYLE_LEVELS,ART_EXTEND_LEVELS,resolveArtRecipe} from './art-presets.mjs'
+export {ART_STYLE_LEVELS,ART_EXTEND_LEVELS,ART_PAPER_PRESETS,ART_PAPER_IDS,resolveArtRecipe} from './art-presets.mjs'
+export {ABSTRACT_STYLES,ABSTRACT_LAYOUTS,ABSTRACT_DENSITY_LEVELS,ABSTRACT_PALETTES,ABSTRACT_PAPERS,ABSTRACT_STYLE_IDS,ABSTRACT_LAYOUT_IDS,ABSTRACT_PALETTE_IDS,ABSTRACT_PAPER_IDS,resolveAbstractRecipe} from './abstract-presets.mjs'

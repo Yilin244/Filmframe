@@ -12,7 +12,7 @@ app.whenReady().then(async()=>{
   const media=new Media(app.getPath('temp'),pool)
   await media.init()
   Menu.setApplicationMenu(null)
-  const win=new BrowserWindow({title:'FilmFrame Studio',backgroundColor:'#1A1A1A',width:1440,height:900,minWidth:1280,minHeight:800,
+  const win=new BrowserWindow({title:'FilmFrame Studio',backgroundColor:'#171717',width:1440,height:900,minWidth:1280,minHeight:800,
     webPreferences:{preload:path.join(__dirname,'../preload/index.js'),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}})
   if(!app.isPackaged)win.webContents.on('console-message',e=>{if(e.level==='error')console.error('DEV_CONSOLE_ERROR',e.message)})
   main=win

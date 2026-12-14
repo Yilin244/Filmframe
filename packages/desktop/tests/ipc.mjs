@@ -30,7 +30,7 @@ try{
   await dialog(output)
   const job={id:'first',sources:[photos[0]]}
   const plan={output:await api('pickDirectory',true),options:{profile:'art',concurrency:1},jobs:[job]}
-  for(const profile of ['master','video','art']){
+  for(const profile of ['master','video','art','abstract']){
     const q={requestId:1,profile,job,plan}
     assert.equal((await api('dryRun',q)).photoRects.length,1)
     const r=await api('renderPreview',q)

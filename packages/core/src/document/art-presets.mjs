@@ -60,6 +60,61 @@ export const ART_EXTEND_LEVELS = Object.freeze([
   Object.freeze({value: 4, id: 'unbound', label: '破界漫游', hint: '约 32% 水平 / 26% 垂直，最大幅度破界融入纸底'})
 ])
 
+export const ART_PAPER_PRESETS = Object.freeze([
+  Object.freeze({
+    id: 'linen',
+    label: '老旧亚麻油画布',
+    shortLabel: '亚麻布',
+    hint: '暖亚麻底料 · 经纬织纹与岁月包浆',
+    baseHex: '#F5EAD4',
+    inkHex: '#3E2B1D',
+    mutedHex: '#69523D',
+    swatchAccent: '#C8B08A'
+  }),
+  Object.freeze({
+    id: 'postcard',
+    label: '复古厚卡明信片',
+    shortLabel: '明信片',
+    hint: '高克重暖棉卡 · 分隔线与淡墨邮戳框',
+    baseHex: '#F3EDE2',
+    inkHex: '#332B24',
+    mutedHex: '#6B5F53',
+    swatchAccent: '#B59B7B'
+  }),
+  Object.freeze({
+    id: 'album',
+    label: '泛黄旧画册内页',
+    shortLabel: '旧画册',
+    hint: '氧化道林纸 · 左侧装订中缝与图录版心',
+    baseHex: '#EEE2C8',
+    inkHex: '#2F261D',
+    mutedHex: '#6D5E4C',
+    swatchAccent: '#BFA77A'
+  }),
+  Object.freeze({
+    id: 'cotton',
+    label: '美术馆冷白棉绒纸',
+    shortLabel: '冷白棉',
+    hint: 'Arches 冷压棉纸 · 版画压凹画槽',
+    baseHex: '#F1F2EE',
+    inkHex: '#23262B',
+    mutedHex: '#646971',
+    swatchAccent: '#AEB3BA'
+  }),
+  Object.freeze({
+    id: 'xuan',
+    label: '东方手工宣纸',
+    shortLabel: '宣纸',
+    hint: '云龙麻纸纤维丝 · 淡茶晕边与朱砂方印',
+    baseHex: '#F2EAD7',
+    inkHex: '#2B2520',
+    mutedHex: '#6A5E52',
+    swatchAccent: '#9E3B33'
+  })
+])
+
+export const ART_PAPER_IDS = Object.freeze(ART_PAPER_PRESETS.map(p => p.id))
+
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v)
 const hasExplicit = v => v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v))
 
@@ -68,6 +123,7 @@ export function resolveArtRecipe(options = {}) {
   const style = clamp(rawStyle, 1, 5)
   const rawExtend = hasExplicit(options.artExtend) ? Math.round(Number(options.artExtend)) : 2
   const extend = clamp(rawExtend, 0, 4)
+  const paper = ART_PAPER_IDS.includes(options.artPaper) ? options.artPaper : 'linen'
   const base = ART_STYLE_LEVELS[style - 1] || ART_STYLE_LEVELS[2]
 
   const overBrush = hasExplicit(options.artBrushScale)
@@ -83,6 +139,7 @@ export function resolveArtRecipe(options = {}) {
   return {
     style,
     extend,
+    paper,
     brushScale,
     abstraction,
     impasto,

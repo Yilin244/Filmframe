@@ -17,7 +17,8 @@ async function setup(t){
   return {dir,file,job,plan}
 }
 test('共享参数、5 类标注、非法坐标及去私有化',()=>{
-  assert.equal(core.ART_IMPL,'art-5.0')
+  assert.equal(core.ART_IMPL,'art-5.1')
+  assert.equal(core.ABSTRACT_IMPL,'abstract-1.0')
   assert.equal(core.EDITORIAL_IMPL,'editorial-2.0')
   assert.equal(core.getOptionSchema().choices.style.length,5)
   assert.deepEqual(core.defaults.chapterGroups,[])
@@ -59,14 +60,18 @@ test('无插图的两种指纹写法、标注优先级与错误指纹',async t=>
     await assert.rejects(run(),/指纹/)
   }
 })
-test('三档真预览和三联逐拍隔离，不写输出或缓存',async t=>{
+test('四档真预览和三联逐拍隔离，不写输出或缓存',async t=>{
   const {file,job,plan}=await setup(t)
-  for(const profile of ['art','video','master']){
+  for(const profile of ['art','abstract','video','master']){
     const r=await renderPreview(job,{},{profile,maxEdge:510})
     const m=await sharp(r.dataBuffer).metadata()
     assert.equal(r.quality,84)
     assert.equal(m.width,r.width)
     assert.ok(Math.max(m.width,m.height)<=510)
+    if(profile==='abstract'){
+      assert.equal(r.abstract.impl,'abstract-1.0')
+      assert.ok(r.layout.abstract?.artworkRect&&r.layout.abstract?.textRect)
+    }
   }
   const spread={...job,preset:'spread_pair',sources:[file,file,file],progressive:true}
   const frame=frameStep=>renderPreview(spread,{},{profile:'video',maxEdge:650,frameStep})

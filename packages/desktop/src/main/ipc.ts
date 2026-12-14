@@ -190,7 +190,7 @@ export function registerIPC(win:BrowserWindow,pool:Pool,media:Media,guard:(value
   })
   for(const [name,kind] of [['dryRun','dry'],['renderPreview','preview']]){
     on('engine:'+name,async(q:Proof)=>{
-      expect(Number.isSafeInteger(q.requestId)&&['art','master','video'].includes(q.profile))
+      expect(Number.isSafeInteger(q.requestId)&&['art','master','video','abstract'].includes(q.profile))
       checkPlan({...q.plan,jobs:[q.job]},q.editorialMap)
       const r=await engine.run(kind,{...q,dir:media.preview})
       if(kind==='dry')return r

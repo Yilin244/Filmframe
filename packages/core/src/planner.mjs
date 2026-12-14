@@ -13,6 +13,9 @@ import {renderProfile,atomic,matte,editorialPreview} from './renderer.mjs'
 import {loadEditorialMap,prepareEditorial,editorialRecognition,editorialOrBaseLayout,EDITORIAL_IMPL} from './editorial.mjs'
 import {renderArt,artLayout} from './art.mjs'
 import {resolveArtRecipe} from './document/art-presets.mjs'
+import {deliveryProfiles} from './document/actions.mjs'
+import {resolveAbstractRecipe} from './document/abstract-presets.mjs'
+import {abstractLayout,renderAbstract,ABSTRACT_IMPL} from './abstract-render.mjs'
 import {preview} from './preview.mjs'
 import {lockOutput} from './output.mjs'
 const digest=value=>createHash('sha256').update(value).digest('hex')
@@ -32,7 +35,8 @@ export async function inspect(file,opt){
   const o=checkOptions(opt),a=await inspectImage(file,o),rec=recommended(a,o)
   return {...a,ratio:a.width/a.height,aspectClass:aspect(a.width/a.height,o),recommendedPreset:rec,
     video:layout([a],o.preset==='auto'?rec:o.preset,'video',o),master:layout([a],o.preset==='auto'&&!a.film&&!a.rawBorder?'native_frame':o.preset==='auto'?rec:o.preset,'master',o),
-    ...(o.profile==='art'?{art:artLayout(a,o)}:{})}
+    ...(o.profile==='art'?{art:artLayout(a,o)}:{}),
+    ...(o.profile==='abstract'?{abstract:abstractLayout(a,o)}:{})}
 }
 import {formatFrameNo,frameAllocator} from './document/frames.mjs'
 export {formatFrameNo}
@@ -67,7 +71,7 @@ async function scan(dir,out,files){
 export async function makePlan(input,opt={},out,chapter=false){
   const o=checkOptions(opt),file=path.resolve(input),directory=(await fs.stat(file)).isDirectory(),root=directory?file:path.dirname(file)
   const planOptions=opt.editorialMap?{...opt,editorialMap:path.resolve(opt.editorialMap)}:{...opt}
-  for(const k of ['artStyle','artExtend','artBrushScale','artAbstraction','artImpasto','artChroma'])if(planOptions[k]!==undefined)planOptions[k]=o[k]
+  for(const k of ['artStyle','artExtend','artBrushScale','artAbstraction','artImpasto','artChroma','abstractDensity','deliverProfiles'])if(planOptions[k]!==undefined)planOptions[k]=o[k]
   if(planOptions.editorialMap)await loadEditorialMap(planOptions.editorialMap)
   const output=path.resolve(out||path.join(root,chapter?'99_渲染成品':'_filmframe_out')),files=[],jobs=[]
   if(directory && output===root)throw Error('输出根目录须与输入目录分开')
@@ -135,33 +139,42 @@ export async function preparePlan(plan,overrides={},context={}){
     ids.add(job.id)
     const {id,sources,...params}=job,o=checkOptions({...options,...visualOptions(params),...overrides})
     if(!Array.isArray(sources)||sources.length!==(o.preset==='spread_pair'?Math.min(3,Math.max(2,sources.length)):1))throw Error('预设与照片数量不符 '+id)
-    if(o.profile==='art'&&sources.length!==1)throw Error('艺术档仅支持单图 '+id)
+    const hasExplicitDeliver=Array.isArray(o.deliverProfiles)&&o.deliverProfiles.length>0
+    if(sources.length!==1&&!hasExplicitDeliver&&(o.profile==='art'||o.profile==='abstract'))throw Error('艺术/抽象画档仅支持单图 '+id)
     const images=await Promise.all(sources.map(f=>inspectImage(path.resolve(planDir,f),o))),a=images[0]
     const editorial=map?await prepareEditorial(map,images,{hashOf:hash}):null
     const per=editorial?.perImage[0]
+    const preset=o.preset==='auto'?recommended(a,o):o.preset
+    if(!hasExplicitDeliver&&job.videoOnlyWhenBoth&&preset==='flash_montage'&&o.profile==='both')o.profile='video'
+    let targets=deliveryProfiles(o)
+    const spreadWarnings=[]
+    if(sources.length!==1&&hasExplicitDeliver){
+      const skipped=targets.filter(p=>p==='art'||p==='abstract')
+      targets=targets.filter(p=>p!=='art'&&p!=='abstract')
+      if(!targets.length)throw Error('跨页任务不支持仅单图档位')
+      for(const p of skipped)spreadWarnings.push('跨页任务已跳过仅支持单图的档位: '+p)
+    }
     if(images.length===1){
       const title=o.workTitle??per?.entry?.workTitle
       if(title!==undefined){
         o.workTitle=title.trim()
         if(per)per.title=o.workTitle||null
       }
-      if(o.profile==='art'){
+      if(targets.includes('art')){
         o.artGuide??=per?.entry?.guide
         o.artAccent??=per?.entry?.accent
       }
     }
-    const preset=o.preset==='auto'?recommended(a,o):o.preset
     const newGate=job.frameNumbers?.length===0&&o.frameNo!=='none'&&
       ['style','preset','profile','transparentOuter','rawBorder'].some(key=>Object.hasOwn(overrides,key))
     const manualFrames=!newGate&&overrides.frameNo===undefined&&overrides.frameStart===undefined&&job.frameNo===undefined
     o.frameNumbers=allocate(images,preset,o,manualFrames?job.frameNumbers:undefined)
     o.resolvedTag=resolveTag(images,o)
-    if(job.videoOnlyWhenBoth&&preset==='flash_montage'&&o.profile==='both')o.profile='video'
     for(const k of ['fontDir','logoDir'])if(o[k])o[k]=path.resolve(planDir,o[k])
     if(o.logo&&/[\\/]/.test(o.logo))o.logo=path.resolve(planDir,o.logo)
     if(!fontSets.has(o.fontDir))fontSets.set(o.fontDir,configureFonts(o.fontDir))
     entries.push({fontSources:fontSets.get(o.fontDir),job:{...job,frameNumbers:o.frameNumbers,resolvedTag:o.resolvedTag},o,images,preset,editorial,
-      masterPreset:o.preset==='auto'&&!a.film&&!a.rawBorder?'native_frame':preset})
+      targets,spreadWarnings,masterPreset:o.preset==='auto'&&!a.film&&!a.rawBorder?'native_frame':preset})
   }
   return {entries,options,out,map,hash}
 }
@@ -185,16 +198,25 @@ export async function execute(plan,overrides={},dry=false,context={}){
   }
   async function runPlan({entries,options,out,map,hash}){
   if(dry){
-    const jobs=await Promise.all(entries.map(({job,images,preset,masterPreset,o,editorial,fontSources})=>withFonts(fontSources,async()=>{
-      const overview=context.letterbox===true&&o.profile==='video'
+    const jobs=await Promise.all(entries.map(({job,images,preset,masterPreset,o,editorial,fontSources,targets,spreadWarnings})=>withFonts(fontSources,async()=>{
+      const overview=context.letterbox===true&&targets.includes('video')
       const extra={}
       if(editorial){
         extra.editorial={map:map.file,gear:editorialRecognition(editorial)}
-        if(o.profile!=='master'&&o.profile!=='art')extra.editorial.video=await editorialPreview(images,preset,'video',o,editorial,overview)
-        if(o.profile!=='video')extra.editorial.master=await editorialPreview(images,masterPreset,'master',o,editorial)
+        if(targets.includes('video'))extra.editorial.video=await editorialPreview(images,preset,'video',o,editorial,overview)
+        if(targets.includes('master'))extra.editorial.master=await editorialPreview(images,masterPreset,'master',o,editorial)
       }
-      const artRecipe=o.profile==='art'?resolveArtRecipe(o):null
-      return {...job,fontSources,workTitle:o.workTitle,...(o.profile!=='master'&&o.profile!=='art'&&{video:editorialOrBaseLayout(images,preset,'video',o,editorial,overview)}),...(o.profile!=='video'&&{master:editorialOrBaseLayout(images,masterPreset,'master',o,editorial)}),...(o.profile==='art'&&{art:{...artLayout(images[0],o),style:artRecipe.style,extend:artRecipe.extend,recipe:artRecipe,title:o.workTitle??captionFor(images[0],o),notes:o.artNotes||'',location:o.artLocation||'',date:o.artDate??images[0].exif?.dateTimeOriginal?.slice(0,10)??'',guide:o.artGuide,accent:o.artAccent}}),...extra}
+      const artRecipe=targets.includes('art')?resolveArtRecipe(o):null
+      const absRecipe=targets.includes('abstract')?resolveAbstractRecipe(o):null
+      const absLayout=targets.includes('abstract')?abstractLayout(images[0],o):null
+      const per0=editorial?.perImage?.[0],extAbs=per0?.assets?.abstract
+      const absTitle=(o.workTitle??per0?.title??captionFor(images[0],o)??'').trim()
+      return {...job,fontSources,workTitle:o.workTitle,targets,...(spreadWarnings.length?{warnings:spreadWarnings}:{}),
+        ...(targets.includes('video')&&{video:editorialOrBaseLayout(images,preset,'video',o,editorial,overview)}),
+        ...(targets.includes('master')&&{master:editorialOrBaseLayout(images,masterPreset,'master',o,editorial)}),
+        ...(targets.includes('art')&&{art:{...artLayout(images[0],o),paper:artRecipe.paper,style:artRecipe.style,extend:artRecipe.extend,recipe:artRecipe,title:o.workTitle??captionFor(images[0],o),notes:o.artNotes||'',location:o.artLocation||'',date:o.artDate??images[0].exif?.dateTimeOriginal?.slice(0,10)??'',guide:o.artGuide,accent:o.artAccent}}),
+        ...(targets.includes('abstract')&&{abstract:{...absLayout,impl:ABSTRACT_IMPL,style:absRecipe.style,layout:absRecipe.layout,density:absRecipe.density,paletteMode:absRecipe.palette,paper:absRecipe.paper,showPalette:absRecipe.showPalette,source:extAbs?'external':'generated',title:absTitle,...(extAbs?{assetPath:extAbs.file,alphaBounds:extAbs.alphaBounds}:{})}}),
+        ...extra}
     })))
     return {...plan,jobs}
   }
@@ -206,11 +228,12 @@ export async function execute(plan,overrides={},dry=false,context={}){
     const cache=await fs.readFile(cacheFile,'utf8').then(JSON.parse).catch(()=>({}))
     let next=0,failure
     const items=[],version=await engineVersion()
-    async function run({job,o,images,preset,masterPreset,editorial,fontSources}){
+    async function run({job,o,images,preset,masterPreset,editorial,fontSources,targets,spreadWarnings}){
       signal?.throwIfAborted()
       const a=images[0], cls=preset==='spread_pair'?'standard':aspect(a.width/a.height,o)
       const {force,concurrency,...style}=o,logo=o.withExif&&logoPath(a,o)
-      if(o.profile!=='art')for(const k of ['artLocation','artDate','artNotes','artColorLabels','artGuide','artAccent','artEdge','artStyle','artExtend','artBrushScale','artAbstraction','artImpasto','artChroma'])delete style[k]
+      if(!targets.includes('art'))for(const k of ['artLocation','artDate','artNotes','artColorLabels','artGuide','artAccent','artEdge','artStyle','artExtend','artBrushScale','artAbstraction','artImpasto','artChroma','artPaper'])delete style[k]
+      if(!targets.includes('abstract'))for(const k of ['abstractStyle','abstractLayout','abstractDensity','abstractPalette','abstractPaper','abstractShowPalette'])delete style[k]
       const editorialKey=editorial?JSON.stringify([EDITORIAL_IMPL,editorial.perImage.map(p=>[p.key,p.gear,p.assets.abstract?.file,p.assets.camera?.sha256??null,p.assets.filmStock?.sha256??null,p.assets.abstract?.sha256??null,p.title,p.sourceSha256])]):null
       const key=digest(JSON.stringify([version,await Promise.all(Object.values(fontSources).map(hash)),job.id,style,images.map(i=>i.path),await Promise.all(images.map(i=>hash(i.path))),logo&&await hash(logo),editorialKey]))
       signal?.throwIfAborted()
@@ -219,8 +242,8 @@ export async function execute(plan,overrides={},dry=false,context={}){
         hits++;return cached.item
       }
       const stem=safeStem(path.parse(a.path).name)+'__'+key.slice(0,12)
-      const outputs={},warnings=[]
-      for(const profile of ['video','master'].filter(p=>o.profile==='both'||o.profile===p||(o.profile==='art'&&p==='master'))){
+      const outputs={},warnings=[...spreadWarnings]
+      for(const profile of ['video','master'].filter(p=>targets.includes(p))){
         signal?.throwIfAborted()
         const dir=path.join(out,profile,a.group||'images')
         await fs.mkdir(dir,{recursive:true})
@@ -232,17 +255,24 @@ export async function execute(plan,overrides={},dry=false,context={}){
           item.letterboxPath=other.path
         }
       }
-      if(o.profile==='art'){
+      if(targets.includes('art')){
         signal?.throwIfAborted()
         const dir=path.join(out,'art',a.group||'images')
         await fs.mkdir(dir,{recursive:true})
         const item=await renderArt(images,o,dir,stem,temp,signal)
         item.preset=masterPreset;outputs.art=item;warnings.push(...item.warnings)
       }
+      if(targets.includes('abstract')){
+        signal?.throwIfAborted()
+        const dir=path.join(out,'abstract',a.group||'images')
+        await fs.mkdir(dir,{recursive:true})
+        const item=await renderAbstract(images,o,dir,stem,temp,editorial,signal)
+        item.preset=masterPreset;outputs.abstract=item;warnings.push(...item.warnings)
+      }
       const item={id:job.id,group:a.group,sources:images.map(i=>i.path),preset,aspectClass:cls,
         nativeDimensions:images.map(i=>({width:i.width,height:i.height,ratio:i.width/i.height})),exif:a.exif,
         locationHint:a.locationHint,workTitle:o.workTitle,caption:o.caption||'',filmStock:a.filmStock||null,filmMode:(o.rawBorder||preset==='film_6x7_archive')&&a.rawBorder?'film_raw_border':a.film?'film_archive':null,
-        style:(outputs.video||outputs.master).style,frameNumbers:o.frameNumbers,tag:o.resolvedTag,withExif:o.withExif,bg:o.bg,
+        style:(outputs.video||outputs.master||outputs.art||outputs.abstract)?.style||o.style,frameNumbers:o.frameNumbers,tag:o.resolvedTag,withExif:o.withExif,bg:o.bg,
         recommendedMotion:motionFor(preset,cls,outputs),...(editorial?{editorial:{map:map.file,gear:editorialRecognition(editorial)}}:{}),outputs,warnings}
       const files=[]
       for(const v of Object.values(outputs))for(const f of [v.path,v.letterboxPath,...v.sequenceFrames].filter(Boolean))files.push([f,(await fs.stat(f)).size])
@@ -266,7 +296,7 @@ export async function execute(plan,overrides={},dry=false,context={}){
     signal?.throwIfAborted()
     const [baseWidth,baseHeight]=dimensions(options.videoBase)
     const manifest={schemaVersion:'1.0',generatedAt:new Date().toISOString(),tool:'filmframe-cli',videoConfig:{baseWidth,baseHeight,scale:options.videoScale},items}
-    if(plan.overlays&&options.profile!=='master'&&options.profile!=='art'){
+    if(plan.overlays&&entries.some(e=>e.targets.includes('video'))){
       const dims=[[baseWidth,baseHeight],[baseWidth,baseHeight].map(n=>Math.max(2,Math.round(n*options.videoScale/2)*2))]
       const sizes=[...new Map(dims.map(d=>[d.join('x'),d])).values()]
       const maskKey='matte-'+digest(JSON.stringify([version,sizes])),old=cache[maskKey]

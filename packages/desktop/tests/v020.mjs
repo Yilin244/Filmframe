@@ -8,7 +8,7 @@ import sharp from 'sharp'
 
 const exe=process.argv[2]
 const {app,page,dir,output,dialog,errors}=await launch(exe)
-const shotDir=path.resolve('../../logs/v020/screenshots')
+const shotDir=path.resolve('../../logs/v030/v020-compat')
 await fs.mkdir(shotDir,{recursive:true})
 
 const snap=async name=>page.screenshot({path:path.join(shotDir,name+'.jpg'),type:'jpeg',quality:92})
@@ -37,7 +37,7 @@ const checkLayout=async(w,h)=>{
   assert.equal(dims.w,dims.x,'横向窗口溢出')
   assert.equal(dims.h,dims.y,'纵向窗口溢出')
   assert.deepEqual(dims.cols.length,3)
-  assert.equal(dims.cols[0],216,'左栏宽度应为 216px')
+  assert.equal(dims.cols[0],212,'左栏宽度应为 212px')
   assert.equal(dims.cols[2],308,'右栏宽度应为 308px')
   assert.ok(dims.topH<=38,`顶栏高度应紧凑 (${dims.topH})`)
   assert.ok(dims.queueH<=34,`队列栏高度应紧凑 (${dims.queueH})`)
@@ -84,10 +84,9 @@ try{
   await page.locator('[data-tool-tab=mount][aria-selected=true]').waitFor()
   await snap('mount-tab')
 
-  // 点击舞台「艺术」按钮验证智能联动切至右侧 oil Tab
+  // 点击舞台「油画」按钮验证智能联动切至右侧 oil Tab
   await page.locator('[data-profile=art]').click()
   await page.locator('[data-tool-tab=oil][aria-selected=true]').waitFor()
-  await click('切换交付为艺术')
   await ready()
   await snap('oil-tab-collapsed')
 
@@ -103,7 +102,7 @@ try{
   assert.equal(await page.locator('[data-slider-value=artChroma]').innerText(),'54')
   await snap('oil-tab-expanded')
 
-  for(const tab of ['editorial','delivery','advanced']){
+  for(const tab of ['abstract','delivery','advanced']){
     await toolTab(tab)
     await page.locator('[data-tool-tab='+tab+'][aria-selected=true]').waitFor()
     await snap(tab+'-tab')
@@ -121,19 +120,19 @@ try{
   const styleSlider=styleCard.locator('[role=slider]')
   await styleCard.locator('[data-step-tick="1"]').click()
   assert.equal(await styleCard.getAttribute('data-step-value'),'1')
-  assert.equal(await styleCard.locator('.stepCurrent').innerText(),'写实罩染')
+  assert.ok((await styleCard.locator('.stepCurrent').innerText()).includes('写实罩染'))
   assert.equal(await page.locator('[data-slider-value=artBrushScale]').innerText(),'0.74×')
   await ready()
   const bytesStyle1=await proofBytes()
 
   // 指针拖拽轨道到最右 (5)
   const sBox=await styleSlider.boundingBox()
-  await page.mouse.move(sBox.x+16,sBox.y+sBox.height/2)
+  await page.mouse.move(sBox.x+6,sBox.y+sBox.height/2)
   await page.mouse.down()
-  await page.mouse.move(sBox.x+sBox.width-10,sBox.y+sBox.height/2,{steps:8})
+  await page.mouse.move(sBox.x+sBox.width-4,sBox.y+sBox.height/2,{steps:8})
   await page.mouse.up()
   assert.equal(await styleCard.getAttribute('data-step-value'),'5')
-  assert.equal(await styleCard.locator('.stepCurrent').innerText(),'大刀写意')
+  assert.ok((await styleCard.locator('.stepCurrent').innerText()).includes('大刀写意'))
   assert.equal(await page.locator('[data-slider-value=artBrushScale]').innerText(),'1.88×')
   await ready()
   const bytesStyle5=await proofBytes()
@@ -143,31 +142,31 @@ try{
   await styleSlider.focus()
   await page.keyboard.press('ArrowLeft')
   assert.equal(await styleCard.getAttribute('data-step-value'),'4')
-  assert.equal(await styleCard.locator('.stepCurrent').innerText(),'印象奔放')
+  assert.ok((await styleCard.locator('.stepCurrent').innerText()).includes('印象奔放'))
   await page.keyboard.press('Home')
   assert.equal(await styleCard.getAttribute('data-step-value'),'1')
   await page.keyboard.press('End')
   assert.equal(await styleCard.getAttribute('data-step-value'),'5')
   await styleCard.getByRole('button',{name:'重置艺术涂抹强度'}).click()
   assert.equal(await styleCard.getAttribute('data-step-value'),'3')
-  assert.equal(await styleCard.locator('.stepCurrent').innerText(),'经典厚涂')
+  assert.ok((await styleCard.locator('.stepCurrent').innerText()).includes('经典厚涂'))
 
   // artExtend 主控滑块：0 -> 拖拽至 4 -> 键盘 ArrowLeft -> 重置
   const extCard=page.locator('[data-step-slider=artExtend]')
   const extSlider=extCard.locator('[role=slider]')
   await extCard.locator('[data-step-tick="0"]').click()
   assert.equal(await extCard.getAttribute('data-step-value'),'0')
-  assert.equal(await extCard.locator('.stepCurrent').innerText(),'收束框内')
+  assert.ok((await extCard.locator('.stepCurrent').innerText()).includes('收束框内'))
   await ready()
   const bytesExt0=await proofBytes()
 
   const eBox=await extSlider.boundingBox()
-  await page.mouse.move(eBox.x+16,eBox.y+eBox.height/2)
+  await page.mouse.move(eBox.x+6,eBox.y+eBox.height/2)
   await page.mouse.down()
-  await page.mouse.move(eBox.x+eBox.width-10,eBox.y+eBox.height/2,{steps:8})
+  await page.mouse.move(eBox.x+eBox.width-4,eBox.y+eBox.height/2,{steps:8})
   await page.mouse.up()
   assert.equal(await extCard.getAttribute('data-step-value'),'4')
-  assert.equal(await extCard.locator('.stepCurrent').innerText(),'破界漫游')
+  assert.ok((await extCard.locator('.stepCurrent').innerText()).includes('破界漫游'))
   await ready()
   const bytesExt4=await proofBytes()
   assert.ok(!bytesExt0.equals(bytesExt4),'0 档与 4 档延展预览图必须存在差异')
@@ -210,15 +209,16 @@ try{
   assert.ok(wZoomed>w100,'拖动舞台缩放滑块应放大画布')
   await click('适合')
 
-  // 8. 场景智能切页校验（album -> editorial, gate -> mount, oil -> oil）
+  // 8. 场景与双向模式切页校验（raw/gate + mount/abstract/oil）
   await toolTab('mount')
-  await page.locator('[data-scene=album]').click()
-  await page.locator('[data-tool-tab=editorial][aria-selected=true]').waitFor()
-  await toolTab('mount')
+  await page.locator('[data-scene=raw]').click()
+  assert.ok(await page.locator('#f-rawBorder').isChecked())
   await page.locator('[data-scene=gate]').click()
-  await page.locator('[data-tool-tab=mount][aria-selected=true]').waitFor()
-  await page.locator('[data-scene=oil]').click()
-  await page.locator('[data-tool-tab=oil][aria-selected=true]').waitFor()
+  assert.ok(!await page.locator('#f-rawBorder').isChecked())
+  await toolTab('abstract')
+  await page.locator('[data-profile=abstract][aria-pressed=true]').waitFor()
+  await toolTab('oil')
+  await page.locator('[data-profile=art][aria-pressed=true]').waitFor()
 
   // 9. 设定新参数、正式导出并与 CLI 独立复跑像素逐字节一致性校验
   await styleCard.locator('[data-step-tick="5"]').click()
@@ -236,7 +236,7 @@ try{
   await page.locator('.queue.done').waitFor({timeout:90000})
   const deskManifest=JSON.parse(await fs.readFile(path.join(output,'rendered-manifest.json'),'utf8'))
   const deskArt=deskManifest.items[0].outputs.art
-  assert.equal(deskArt.art.impl,'art-5.0')
+  assert.equal(deskArt.art.impl,'art-5.1')
   assert.equal(deskArt.art.style,5)
   assert.equal(deskArt.art.extend,4)
   assert.equal(deskArt.art.recipe.brushScale,1.75)

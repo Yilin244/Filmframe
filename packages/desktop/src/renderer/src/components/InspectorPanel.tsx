@@ -1,7 +1,16 @@
 import {
   ART_STYLE_LEVELS,
   ART_EXTEND_LEVELS,
+  ART_PAPER_PRESETS,
   resolveArtRecipe,
+  ABSTRACT_STYLES,
+  ABSTRACT_LAYOUTS,
+  ABSTRACT_DENSITY_LEVELS,
+  ABSTRACT_PALETTES,
+  ABSTRACT_PAPERS,
+  resolveAbstractRecipe,
+  DELIVER_PROFILE_ORDER,
+  deliveryProfiles,
   scenarios,
   cleanField
 } from '@filmframe/core/document'
@@ -20,10 +29,10 @@ import {
   ImagePlus,
   Frame,
   Paintbrush,
-  BookOpen,
+  Shapes,
   Layers,
   Wrench,
-  Mountain
+  Check
 } from 'lucide-react'
 import { actions, active, effective, mapEntry, run, usePlanStore } from '../store/planStore'
 import { usePreviewStore, preview, type InspectorTab } from '../store/previewStore'
@@ -32,36 +41,154 @@ import { zh, valueLabel, fieldLabel, basename } from '../i18n/zh-CN'
 import { PaletteCard } from './PaletteCard'
 import { GuideList } from './ArtAnnotationCanvas'
 import { DarkroomSlider, SegmentedBar, SteppedIntensitySlider } from './Sliders'
-import type { Options } from '../../../shared/types'
+import type { DeliverProfile, Options, Profile } from '../../../shared/types'
 
 const api = window.filmframe
 const num = new Set('frameStart videoMaxLongEdge'.split(' '))
 const bool = new Set(
-  'withExif preserveIcc rawBorder wideAlsoLetterbox tallAlsoLetterbox transparentOuter editorialGear progressive artColorLabels force selectedGallery'.split(
+  'withExif preserveIcc rawBorder wideAlsoLetterbox tallAlsoLetterbox transparentOuter editorialGear progressive artColorLabels abstractShowPalette force selectedGallery'.split(
     ' '
   )
 )
 const styleIds = ['cinema_gate', 'floating_mat', 'museum_mat', 'editorial_frame', 'minimal']
+const mountScenes = ['gate', 'raw'] as const
+type MountScene = (typeof mountScenes)[number]
+
 const fallbackChoices: Record<string, string[]> = {
-  profile: ['both', 'video', 'master', 'art'],
+  profile: ['both', 'video', 'master', 'art', 'abstract'],
   theme: ['obsidian', 'chalk'],
   bg: ['solid', 'blur'],
   masterCanvas: ['auto', '16:9'],
   showMeta: ['auto', 'true', 'false'],
   logoTone: ['silver', 'dark', 'original'],
   flashFit: ['contain', 'cover'],
-  artEdge: ['organic', 'vignette']
+  artEdge: ['organic', 'vignette'],
+  artPaper: ART_PAPER_PRESETS.map(p => p.id),
+  abstractStyle: ABSTRACT_STYLES.map(s => s.id),
+  abstractLayout: ABSTRACT_LAYOUTS.map(l => l.id),
+  abstractPalette: ABSTRACT_PALETTES.map(p => p.id),
+  abstractPaper: ABSTRACT_PAPERS.map(p => p.id)
+}
+
+const abstractLayoutMap = Object.fromEntries(ABSTRACT_LAYOUTS.map(l => [l.id, l.shortLabel]))
+const abstractPaletteMap = Object.fromEntries(ABSTRACT_PALETTES.map(p => [p.id, p.shortLabel]))
+
+function segLabel(k: string, val: string) {
+  if (k === 'abstractLayout') return abstractLayoutMap[val] || valueLabel(val)
+  if (k === 'abstractPalette') return abstractPaletteMap[val] || valueLabel(val)
+  return valueLabel(val)
 }
 
 const toolTabs: Array<{ id: InspectorTab; label: string; icon: React.ReactNode }> = [
   { id: 'mount', label: zh.tabs.mount, icon: <Frame size={15} /> },
   { id: 'oil', label: zh.tabs.oil, icon: <Paintbrush size={15} /> },
-  { id: 'editorial', label: zh.tabs.editorial, icon: <BookOpen size={15} /> },
+  { id: 'abstract', label: zh.tabs.abstract, icon: <Shapes size={15} /> },
   { id: 'delivery', label: zh.tabs.delivery, icon: <Layers size={15} /> },
   { id: 'advanced', label: zh.tabs.advanced, icon: <Wrench size={15} /> }
 ]
 
-type Scene = keyof typeof scenarios
+function PaperSwatchIcon({ paper }: { paper: (typeof ART_PAPER_PRESETS)[number] }) {
+  return (
+    <svg viewBox="0 0 44 26" aria-hidden="true" className="paperSwatchSvg">
+      <rect x="0.5" y="0.5" width="43" height="25" rx="1" fill={paper.baseHex} stroke="rgba(255,255,255,0.12)" />
+      {paper.id === 'linen' && (
+        <g stroke={paper.swatchAccent} strokeWidth="0.6" opacity="0.55">
+          <path d="M2 6h40M2 12h40M2 18h40M2 22h40" />
+          <path d="M8 2v22M17 2v22M26 2v22M35 2v22" />
+        </g>
+      )}
+      {paper.id === 'postcard' && (
+        <g stroke={paper.mutedHex} fill="none" opacity="0.55">
+          <line x1="22" y1="4" x2="22" y2="22" strokeWidth="0.7" />
+          <rect x="31" y="4" width="8" height="9" strokeWidth="0.7" strokeDasharray="1.5 1" />
+          <path d="M5 17h12M5 20h9" strokeWidth="0.6" />
+        </g>
+      )}
+      {paper.id === 'album' && (
+        <g>
+          <defs>
+            <linearGradient id="alb-spine" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor={paper.inkHex} stopOpacity="0.22" />
+              <stop offset="100%" stopColor={paper.inkHex} stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          <rect x="1" y="1" width="9" height="24" fill="url(#alb-spine)" />
+          <rect x="6" y="4" width="33" height="18" fill="none" stroke={paper.swatchAccent} strokeWidth="0.7" opacity="0.7" />
+        </g>
+      )}
+      {paper.id === 'cotton' && (
+        <g fill="none">
+          <rect x="5" y="4" width="34" height="18" stroke="rgba(35,38,43,0.22)" strokeWidth="0.8" />
+          <path d="M6 21.5H38.5V5" stroke="#FFFFFF" strokeWidth="0.7" opacity="0.8" />
+        </g>
+      )}
+      {paper.id === 'xuan' && (
+        <g>
+          <path
+            d="M4 9c7-2 11 2 18 0s10-2 17 1M6 17c8 2 14-3 21 0s7 1 11-1"
+            fill="none"
+            stroke={paper.mutedHex}
+            strokeWidth="0.55"
+            opacity="0.48"
+          />
+          <rect x="34" y="18" width="4.5" height="4.5" fill={paper.swatchAccent} opacity="0.88" />
+        </g>
+      )}
+    </svg>
+  )
+}
+
+function AbstractStyleIcon({ id }: { id: string }) {
+  return (
+    <svg viewBox="0 0 44 26" aria-hidden="true" className="abstractStyleSvg">
+      <rect x="0.5" y="0.5" width="43" height="25" rx="1" fill="#181818" stroke="#2F2F2F" />
+      {id === 'woodblock' && (
+        <g>
+          <polygon points="5,21 5,11 16,6 24,12 24,21" fill="#464A52" />
+          <polygon points="15,21 20,10 31,5 39,13 39,21" fill="#7D828B" opacity="0.85" />
+          <polygon points="8,21 15,15 28,15 36,21" fill="#B8BCC2" opacity="0.9" />
+          <path d="M36 4v3M34.5 5.5h3" stroke="#D6D8DC" strokeWidth="0.8" />
+        </g>
+      )}
+      {id === 'swiss' && (
+        <g>
+          <rect x="6" y="4" width="13" height="10" fill="#B8BCC2" />
+          <polygon points="21,4 38,4 38,14 25,14" fill="#5A5E66" />
+          <circle cx="31" cy="19" r="3.5" fill="#D6D8DC" />
+          <path d="M4 15.5h36M20 2v22" stroke="#6E727A" strokeWidth="0.65" />
+          <path d="M8.5 19.5h7" stroke="#D6D8DC" strokeWidth="1" />
+        </g>
+      )}
+      {id === 'topo' && (
+        <g fill="none">
+          <path d="M4 21 Q14 14 22 17 T40 13" stroke="#5A5E66" strokeWidth="0.7" />
+          <path d="M4 17 Q13 10 23 13 T40 9" stroke="#8C919A" strokeWidth="0.75" />
+          <path d="M5 13 Q14 5 24 9 T39 6" stroke="#D6D8DC" strokeWidth="1.05" />
+          <path d="M12 22 Q20 17 28 20 T39 18" stroke="#686C73" strokeWidth="0.65" />
+          <path d="M5 23h8M5 21.5v1.5M9 21.5v1.5M13 21.5v1.5" stroke="#8E8E8E" strokeWidth="0.6" />
+        </g>
+      )}
+      {id === 'mineral' && (
+        <g>
+          <polygon
+            points="7,18 11,8 22,7 25,15 16,20"
+            fill="#686C73"
+            fillOpacity="0.45"
+            stroke="#9FA4AD"
+            strokeWidth="0.85"
+          />
+          <polygon
+            points="19,19 24,10 35,11 37,19 27,21"
+            fill="#B8BCC2"
+            fillOpacity="0.38"
+            stroke="#ECEEF0"
+            strokeWidth="0.8"
+          />
+        </g>
+      )}
+    </svg>
+  )
+}
 
 function Block({
   name,
@@ -89,10 +216,10 @@ export function InspectorPanel() {
   const s = usePlanStore()
   const job = active(s)
   const p = usePreviewStore()
-  const [scope, scopeSet] = useState(false)
   const [tweakOpen, setTweakOpen] = useState(false)
+  const [dropActive, setDropActive] = useState(false)
 
-  const global = scope || !job
+  const global = p.scopeGlobal || !job
   const local = global ? s.options : job!
   const o = global ? { ...s.caps?.schema.defaults, ...s.options } : effective(s)
   const choices = s.caps?.schema.choices || {}
@@ -100,7 +227,7 @@ export function InspectorPanel() {
   const rangeOf = (k: string, fb: [number, number]): [number, number] => ranges[k] || fb
 
   const spread = !!job && job.sources.length > 1
-  const art = p.activeProfile === 'art'
+  const multiDeliver = Array.isArray(o.deliverProfiles) && o.deliverProfiles.length > 0
   const source = job?.sources[0]
   const entry = source && mapEntry(s, source)
   const panels = useRef<HTMLDivElement>(null)
@@ -108,43 +235,59 @@ export function InspectorPanel() {
   const dateKey = global ? 'global' : job?.id || ''
   const hidden = o.artDate === ''
   const actual = effective(s)
-  const chalk =
-    actual.style === 'minimal' &&
-    actual.theme === 'chalk' &&
-    actual.bg === 'solid' &&
-    !actual.rawBorder
   const change = (values: Options) => actions.change(values, global)
-  const scene: Scene | undefined = art
-    ? 'oil'
-    : actual.rawBorder
-      ? 'raw'
-      : chalk
-        ? 'album'
-        : actual.style === 'cinema_gate'
-          ? 'gate'
-          : undefined
+  const scene: MountScene | undefined = actual.rawBorder
+    ? 'raw'
+    : actual.style === 'cinema_gate'
+      ? 'gate'
+      : undefined
   const tab = p.inspectorTab
 
-  function applyScene(id: Scene) {
+  function selectTab(nextTab: InspectorTab) {
+    if (nextTab === 'mount') {
+      const nextProfile: Profile = p.activeProfile === 'video' ? 'video' : 'master'
+      if (!multiDeliver && o.profile !== nextProfile) {
+        actions.change({ profile: nextProfile }, global)
+      }
+      preview({
+        inspectorTab: 'mount',
+        activeProfile: nextProfile,
+        viewMode: 'preview',
+        letterbox: false
+      })
+      return
+    }
+    if (nextTab === 'oil' || nextTab === 'abstract') {
+      if (spread) {
+        preview({ inspectorTab: nextTab })
+        return
+      }
+      const targetProfile: Profile = nextTab === 'oil' ? 'art' : 'abstract'
+      if (!multiDeliver && o.profile !== targetProfile) {
+        actions.change({ profile: targetProfile }, global)
+      }
+      preview({
+        inspectorTab: nextTab,
+        activeProfile: targetProfile,
+        viewMode: 'preview',
+        letterbox: false
+      })
+      return
+    }
+    preview({ inspectorTab: nextTab })
+  }
+
+  function applyScene(id: MountScene) {
     const config: Options = { ...scenarios[id] } as Options
     if (
       !spread &&
       job &&
-      id !== 'oil' &&
       id !== 'raw' &&
       (s.photos[job.sources[0]].rawBorder || actual.preset === 'flash_montage')
     ) {
       config.preset = 'gallery_card'
     }
     change(config)
-    const nextTab: InspectorTab = id === 'oil' ? 'oil' : id === 'album' ? 'editorial' : 'mount'
-    if (job) {
-      if (id === 'oil') preview({ activeProfile: 'art', viewMode: 'preview', inspectorTab: nextTab })
-      else if (art) preview({ activeProfile: 'master', viewMode: 'preview', inspectorTab: nextTab })
-      else preview({ inspectorTab: nextTab })
-    } else {
-      preview({ inspectorTab: nextTab })
-    }
   }
 
   function seg(k: string) {
@@ -157,8 +300,8 @@ export function InspectorPanel() {
         value={String(o[k] ?? allowed[0] ?? '')}
         options={allowed.map(x => ({
           value: x,
-          label: valueLabel(x),
-          disabled: k === 'profile' && x === 'art' && spread && !global
+          label: segLabel(k, x),
+          disabled: k === 'profile' && (x === 'art' || x === 'abstract') && spread && !global
         }))}
         isOverridden={Object.hasOwn(local, k)}
         onChange={v => change({ [k]: v })}
@@ -285,6 +428,7 @@ export function InspectorPanel() {
   const bindDrop = async (e: React.DragEvent) => {
     e.preventDefault()
     e.stopPropagation()
+    setDropActive(false)
     const files = await api.drop([...e.dataTransfer.files], true)
     if (files.length !== 1) throw Error(zh.badAsset)
     await actions.bind(files[0])
@@ -292,6 +436,7 @@ export function InspectorPanel() {
 
   const recipe = resolveArtRecipe(o)
   const baseRecipe = ART_STYLE_LEVELS[recipe.style - 1] || ART_STYLE_LEVELS[2]
+  const activePaper = ART_PAPER_PRESETS.find(item => item.id === recipe.paper) || ART_PAPER_PRESETS[0]
   const anyArtOverride =
     recipe.overrides.artBrushScale ||
     recipe.overrides.artAbstraction ||
@@ -300,6 +445,30 @@ export function InspectorPanel() {
   const hasLocalArtTweaks = (
     ['artBrushScale', 'artAbstraction', 'artImpasto', 'artChroma'] as const
   ).some(k => Object.hasOwn(local, k))
+
+  const abstractRecipe = resolveAbstractRecipe(o)
+  const activeAbstractStyle =
+    ABSTRACT_STYLES.find(item => item.id === abstractRecipe.style) || ABSTRACT_STYLES[0]
+  const activeAbstractPaper =
+    ABSTRACT_PAPERS.find(item => item.id === abstractRecipe.paper) || ABSTRACT_PAPERS[0]
+
+  const deliverList = deliveryProfiles(o)
+  const deliverSet = new Set(deliverList)
+  const selectedDeliver = Array.isArray(o.deliverProfiles) ? o.deliverProfiles : []
+
+  function toggleDeliverProfile(k: DeliverProfile) {
+    const nextSet = new Set<DeliverProfile>(selectedDeliver)
+    if (nextSet.has(k)) {
+      if (nextSet.size <= 1) return
+      nextSet.delete(k)
+    } else {
+      nextSet.add(k)
+    }
+    const next = DELIVER_PROFILE_ORDER.filter(x =>
+      nextSet.has(x as DeliverProfile)
+    ) as DeliverProfile[]
+    change({ deliverProfiles: next })
+  }
 
   const rBrush = rangeOf('artBrushScale', [0.5, 2.0])
   const rAbs = rangeOf('artAbstraction', [0, 100])
@@ -330,14 +499,18 @@ export function InspectorPanel() {
 
       <div className="scopeBar">
         <nav className="seg filters">
-          <button type="button" aria-pressed={global} onClick={() => scopeSet(true)}>
+          <button
+            type="button"
+            aria-pressed={global}
+            onClick={() => preview({ scopeGlobal: true })}
+          >
             {zh.global}
           </button>
           <button
             type="button"
             disabled={!job}
             aria-pressed={!global}
-            onClick={() => scopeSet(false)}
+            onClick={() => preview({ scopeGlobal: false })}
           >
             {zh.local}
           </button>
@@ -352,7 +525,7 @@ export function InspectorPanel() {
             role="tab"
             aria-selected={tab === t.id}
             data-tool-tab={t.id}
-            onClick={() => preview({ inspectorTab: t.id })}
+            onClick={() => selectTab(t.id)}
           >
             {t.icon}
             <span>{t.label}</span>
@@ -366,12 +539,11 @@ export function InspectorPanel() {
             <div className="paneBlock">
               <div className="paneLabel">{zh.sceneBar}</div>
               <nav className="scenes" aria-label={zh.sceneBar}>
-                {(Object.keys(scenarios) as Scene[]).map(id => (
+                {mountScenes.map(id => (
                   <button
                     key={id}
                     type="button"
                     data-scene={id}
-                    disabled={spread && id === 'oil'}
                     aria-pressed={scene === id}
                     onClick={() => applyScene(id)}
                   >
@@ -490,231 +662,8 @@ export function InspectorPanel() {
                 <p className="hint">{zh.transparentNote}</p>
               )}
             </Block>
-          </div>
-        )}
 
-        {tab === 'oil' && (
-          <div className="tabPane oilPane" data-tab-pane="oil">
-            {job && !spread && !art && (
-              <div className="oilNotice">
-                <span>{zh.nonOilPreviewHint}</span>
-                <button
-                  type="button"
-                  className="link"
-                  onClick={() => preview({ activeProfile: 'art', viewMode: 'preview' })}
-                >
-                  {zh.switchToOilPreview}
-                </button>
-              </div>
-            )}
-
-            {spread && <div className="oilNotice warn">{zh.oilSingleOnlyHint}</div>}
-
-            <div className="oilSteppedStack">
-              <SteppedIntensitySlider
-                fieldKey="artStyle"
-                label={fieldLabel('artStyle')}
-                value={recipe.style}
-                defaultValue={3}
-                options={ART_STYLE_LEVELS}
-                anchors={zh.styleAnchors}
-                icon={<Paintbrush size={14} />}
-                isOverridden={Object.hasOwn(local, 'artStyle')}
-                canReset={Object.hasOwn(local, 'artStyle')}
-                onChange={v => change({ artStyle: v })}
-                onReset={() => change({ artStyle: undefined })}
-              />
-
-              <SteppedIntensitySlider
-                fieldKey="artExtend"
-                label={fieldLabel('artExtend')}
-                value={recipe.extend}
-                defaultValue={2}
-                options={ART_EXTEND_LEVELS}
-                anchors={zh.extendAnchors}
-                icon={<Mountain size={14} />}
-                isOverridden={Object.hasOwn(local, 'artExtend')}
-                canReset={Object.hasOwn(local, 'artExtend')}
-                onChange={v => change({ artExtend: v })}
-                onReset={() => change({ artExtend: undefined })}
-              />
-            </div>
-
-            <details
-              className="tweakBlock"
-              data-section={zh.brushTweak}
-              open={tweakOpen}
-              onToggle={e => setTweakOpen(e.currentTarget.open)}
-            >
-              <summary>
-                <span className="tweakTitle">
-                  <ChevronDown />
-                  {zh.brushTweak}
-                </span>
-                <span className="tweakActions">
-                  <span className={'tweakBadge ' + (anyArtOverride ? 'custom' : '')}>
-                    {anyArtOverride ? zh.tweakCustom : zh.tweakLinked}
-                  </span>
-                  <button
-                    type="button"
-                    className={'inherit ' + (hasLocalArtTweaks ? 'set' : '')}
-                    disabled={!hasLocalArtTweaks}
-                    title={zh.resetTweaks}
-                    aria-label={zh.resetTweaks}
-                    onClick={e => {
-                      e.preventDefault()
-                      e.stopPropagation()
-                      change({
-                        artBrushScale: undefined,
-                        artAbstraction: undefined,
-                        artImpasto: undefined,
-                        artChroma: undefined
-                      })
-                    }}
-                  >
-                    <RotateCcw size={11} />
-                  </button>
-                </span>
-              </summary>
-              <section className="sliderGroup">
-                <DarkroomSlider
-                  fieldKey="artBrushScale"
-                  label={fieldLabel('artBrushScale')}
-                  value={recipe.brushScale}
-                  defaultValue={baseRecipe.brushScale}
-                  min={rBrush[0]}
-                  max={rBrush[1]}
-                  step={0.05}
-                  precision={2}
-                  unit="×"
-                  isLinked={!recipe.overrides.artBrushScale}
-                  isOverridden={recipe.overrides.artBrushScale}
-                  canReset={Object.hasOwn(local, 'artBrushScale')}
-                  onChange={v => change({ artBrushScale: v })}
-                  onReset={() => change({ artBrushScale: undefined })}
-                />
-                <DarkroomSlider
-                  fieldKey="artAbstraction"
-                  label={fieldLabel('artAbstraction')}
-                  value={recipe.abstraction}
-                  defaultValue={baseRecipe.abstraction}
-                  min={rAbs[0]}
-                  max={rAbs[1]}
-                  step={1}
-                  precision={0}
-                  isLinked={!recipe.overrides.artAbstraction}
-                  isOverridden={recipe.overrides.artAbstraction}
-                  canReset={Object.hasOwn(local, 'artAbstraction')}
-                  onChange={v => change({ artAbstraction: v })}
-                  onReset={() => change({ artAbstraction: undefined })}
-                />
-                <DarkroomSlider
-                  fieldKey="artImpasto"
-                  label={fieldLabel('artImpasto')}
-                  value={recipe.impasto}
-                  defaultValue={baseRecipe.impasto}
-                  min={rImp[0]}
-                  max={rImp[1]}
-                  step={1}
-                  precision={0}
-                  isLinked={!recipe.overrides.artImpasto}
-                  isOverridden={recipe.overrides.artImpasto}
-                  canReset={Object.hasOwn(local, 'artImpasto')}
-                  onChange={v => change({ artImpasto: v })}
-                  onReset={() => change({ artImpasto: undefined })}
-                />
-                <DarkroomSlider
-                  fieldKey="artChroma"
-                  label={fieldLabel('artChroma')}
-                  value={recipe.chroma}
-                  defaultValue={baseRecipe.chroma}
-                  min={rChr[0]}
-                  max={rChr[1]}
-                  step={1}
-                  precision={0}
-                  isLinked={!recipe.overrides.artChroma}
-                  isOverridden={recipe.overrides.artChroma}
-                  canReset={Object.hasOwn(local, 'artChroma')}
-                  onChange={v => change({ artChroma: v })}
-                  onReset={() => change({ artChroma: undefined })}
-                />
-              </section>
-            </details>
-
-            <Block name={zh.oilLayoutBlock} open>
-              {seg('artEdge')}
-              {field('artColorLabels')}
-            </Block>
-
-            <Block name={zh.oilNotesBlock} open>
-              {field('workTitle')}
-              {field('artNotes')}
-              {field('artLocation')}
-              {dateFields()}
-              {job && !spread && (
-                <>
-                  <PaletteCard />
-                  <GuideList />
-                </>
-              )}
-            </Block>
-          </div>
-        )}
-
-        {tab === 'editorial' && (
-          <div className="tabPane" data-tab-pane="editorial">
-            <Block name={zh.album} highlight={chalk} open>
-              {field('workTitle', 'album-title')}
-              <p className="hint">{zh.titleHint}</p>
-              {!chalk && (
-                <button
-                  type="button"
-                  className="outlineBtn w-full"
-                  onClick={() => applyScene('album')}
-                >
-                  {zh.activate}
-                </button>
-              )}
-              {job && !spread && (
-                <div
-                  className="asset"
-                  onDrop={e => bindDrop(e).catch(handleError)}
-                  onDragOver={e => e.preventDefault()}
-                >
-                  <p>{zh.mapHint}</p>
-                  <button
-                    type="button"
-                    onClick={run(async () => {
-                      const f = await api.pickAbstractImage()
-                      if (f) await actions.bind(f)
-                    })}
-                  >
-                    <ImagePlus />
-                    {zh.chooseAsset}
-                  </button>
-                  <AbstractStatus />
-                </div>
-              )}
-              {field('editorialGear')}
-              {job && !spread && <GearPanel />}
-              <div className="flex justify-between gap-2 mt-2">
-                <button type="button" className="outlineBtn flex-1" onClick={run(actions.loadMap)}>
-                  <FileInput />
-                  {zh.loadMap}
-                </button>
-                <button
-                  type="button"
-                  disabled={!s.editorialMap}
-                  className="outlineBtn flex-1"
-                  onClick={run(actions.saveMap)}
-                >
-                  <Save />
-                  {zh.saveMap}
-                </button>
-              </div>
-            </Block>
-
-            <Block name={zh.editorialInfoBlock} open>
+            <Block name={zh.editorialInfoBlock} open={false}>
               {field('workTitle', 'f-workTitle')}
               {field('caption')}
               <nav className="variables" aria-label={zh.variables}>
@@ -742,13 +691,442 @@ export function InspectorPanel() {
           </div>
         )}
 
+        {tab === 'oil' && (
+          <div className="tabPane oilPane" data-tab-pane="oil">
+            {spread ? (
+              <div className="singleOnlyHint" role="status">
+                {zh.singleOnlyHint}
+              </div>
+            ) : (
+              <>
+                <div className="paneBlock">
+                  <div className="paneHead">
+                    <span className="paneLabel">{zh.artPaperBlock}</span>
+                    <span className="paneMeta">{activePaper.label}</span>
+                    <button
+                      type="button"
+                      title={zh.override}
+                      className={'inherit ' + (Object.hasOwn(local, 'artPaper') ? 'set' : '')}
+                      disabled={!Object.hasOwn(local, 'artPaper')}
+                      onClick={() => change({ artPaper: undefined })}
+                    >
+                      <RotateCcw size={11} />
+                    </button>
+                  </div>
+                  <div className="paperSwatches" role="group" aria-label={zh.artPaperBlock}>
+                    {ART_PAPER_PRESETS.map(paper => (
+                      <button
+                        key={paper.id}
+                        type="button"
+                        data-art-paper={paper.id}
+                        aria-pressed={recipe.paper === paper.id}
+                        title={`${paper.label} · ${paper.hint}`}
+                        onClick={() => change({ artPaper: paper.id })}
+                      >
+                        <PaperSwatchIcon paper={paper} />
+                        <span>{paper.shortLabel}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="oilSteppedStack">
+                  <SteppedIntensitySlider
+                    fieldKey="artStyle"
+                    label={fieldLabel('artStyle')}
+                    value={recipe.style}
+                    defaultValue={3}
+                    options={ART_STYLE_LEVELS}
+                    anchors={zh.styleAnchors}
+                    isOverridden={Object.hasOwn(local, 'artStyle')}
+                    canReset={Object.hasOwn(local, 'artStyle')}
+                    onChange={v => change({ artStyle: v })}
+                    onReset={() => change({ artStyle: undefined })}
+                  />
+
+                  <SteppedIntensitySlider
+                    fieldKey="artExtend"
+                    label={fieldLabel('artExtend')}
+                    value={recipe.extend}
+                    defaultValue={2}
+                    options={ART_EXTEND_LEVELS}
+                    anchors={zh.extendAnchors}
+                    isOverridden={Object.hasOwn(local, 'artExtend')}
+                    canReset={Object.hasOwn(local, 'artExtend')}
+                    onChange={v => change({ artExtend: v })}
+                    onReset={() => change({ artExtend: undefined })}
+                  />
+                </div>
+
+                <details
+                  className="tweakBlock"
+                  data-section={zh.brushTweak}
+                  open={tweakOpen}
+                  onToggle={e => setTweakOpen(e.currentTarget.open)}
+                >
+                  <summary>
+                    <span className="tweakTitle">
+                      <ChevronDown />
+                      {zh.brushTweak}
+                    </span>
+                    <span className="tweakActions">
+                      <span className={'tweakBadge ' + (anyArtOverride ? 'custom' : '')}>
+                        {anyArtOverride ? zh.tweakCustom : zh.tweakLinked}
+                      </span>
+                      <button
+                        type="button"
+                        className={'inherit ' + (hasLocalArtTweaks ? 'set' : '')}
+                        disabled={!hasLocalArtTweaks}
+                        title={zh.resetTweaks}
+                        aria-label={zh.resetTweaks}
+                        onClick={e => {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          change({
+                            artBrushScale: undefined,
+                            artAbstraction: undefined,
+                            artImpasto: undefined,
+                            artChroma: undefined
+                          })
+                        }}
+                      >
+                        <RotateCcw size={11} />
+                      </button>
+                    </span>
+                  </summary>
+                  <section className="sliderGroup">
+                    <DarkroomSlider
+                      fieldKey="artBrushScale"
+                      label={fieldLabel('artBrushScale')}
+                      value={recipe.brushScale}
+                      defaultValue={baseRecipe.brushScale}
+                      min={rBrush[0]}
+                      max={rBrush[1]}
+                      step={0.05}
+                      precision={2}
+                      unit="×"
+                      isLinked={!recipe.overrides.artBrushScale}
+                      isOverridden={recipe.overrides.artBrushScale}
+                      canReset={Object.hasOwn(local, 'artBrushScale')}
+                      onChange={v => change({ artBrushScale: v })}
+                      onReset={() => change({ artBrushScale: undefined })}
+                    />
+                    <DarkroomSlider
+                      fieldKey="artAbstraction"
+                      label={fieldLabel('artAbstraction')}
+                      value={recipe.abstraction}
+                      defaultValue={baseRecipe.abstraction}
+                      min={rAbs[0]}
+                      max={rAbs[1]}
+                      step={1}
+                      precision={0}
+                      isLinked={!recipe.overrides.artAbstraction}
+                      isOverridden={recipe.overrides.artAbstraction}
+                      canReset={Object.hasOwn(local, 'artAbstraction')}
+                      onChange={v => change({ artAbstraction: v })}
+                      onReset={() => change({ artAbstraction: undefined })}
+                    />
+                    <DarkroomSlider
+                      fieldKey="artImpasto"
+                      label={fieldLabel('artImpasto')}
+                      value={recipe.impasto}
+                      defaultValue={baseRecipe.impasto}
+                      min={rImp[0]}
+                      max={rImp[1]}
+                      step={1}
+                      precision={0}
+                      isLinked={!recipe.overrides.artImpasto}
+                      isOverridden={recipe.overrides.artImpasto}
+                      canReset={Object.hasOwn(local, 'artImpasto')}
+                      onChange={v => change({ artImpasto: v })}
+                      onReset={() => change({ artImpasto: undefined })}
+                    />
+                    <DarkroomSlider
+                      fieldKey="artChroma"
+                      label={fieldLabel('artChroma')}
+                      value={recipe.chroma}
+                      defaultValue={baseRecipe.chroma}
+                      min={rChr[0]}
+                      max={rChr[1]}
+                      step={1}
+                      precision={0}
+                      isLinked={!recipe.overrides.artChroma}
+                      isOverridden={recipe.overrides.artChroma}
+                      canReset={Object.hasOwn(local, 'artChroma')}
+                      onChange={v => change({ artChroma: v })}
+                      onReset={() => change({ artChroma: undefined })}
+                    />
+                  </section>
+                </details>
+
+                <Block name={zh.oilLayoutBlock} open>
+                  {seg('artEdge')}
+                  {field('artColorLabels')}
+                </Block>
+
+                <Block name={zh.oilNotesBlock} open>
+                  {field('workTitle')}
+                  {field('artNotes')}
+                  {field('artLocation')}
+                  {dateFields()}
+                  {job && (
+                    <>
+                      <PaletteCard />
+                      <GuideList />
+                    </>
+                  )}
+                </Block>
+              </>
+            )}
+          </div>
+        )}
+
+        {tab === 'abstract' && (
+          <div className="tabPane" data-tab-pane="abstract">
+            {spread ? (
+              <div className="singleOnlyHint" role="status">
+                {zh.singleOnlyHint}
+              </div>
+            ) : (
+              <>
+                <div className="paneBlock">
+                  <div className="paneHead">
+                    <span className="paneLabel">{zh.abstractStyleBlock}</span>
+                    <span className="paneMeta">{activeAbstractStyle.enLabel}</span>
+                    <button
+                      type="button"
+                      title={zh.override}
+                      className={'inherit ' + (Object.hasOwn(local, 'abstractStyle') ? 'set' : '')}
+                      disabled={!Object.hasOwn(local, 'abstractStyle')}
+                      onClick={() => change({ abstractStyle: undefined })}
+                    >
+                      <RotateCcw size={11} />
+                    </button>
+                  </div>
+                  <div className="abstractStyles" role="group" aria-label={zh.abstractStyleBlock}>
+                    {ABSTRACT_STYLES.map(st => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        data-abstract-style={st.id}
+                        aria-pressed={abstractRecipe.style === st.id}
+                        title={`${st.label} · ${st.hint}`}
+                        onClick={() => change({ abstractStyle: st.id })}
+                      >
+                        <AbstractStyleIcon id={st.id} />
+                        <span>{st.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="oilSteppedStack">
+                  <SteppedIntensitySlider
+                    fieldKey="abstractDensity"
+                    label={fieldLabel('abstractDensity')}
+                    value={abstractRecipe.density}
+                    defaultValue={3}
+                    options={ABSTRACT_DENSITY_LEVELS}
+                    anchors={zh.abstractDensityAnchors}
+                    isOverridden={Object.hasOwn(local, 'abstractDensity')}
+                    canReset={Object.hasOwn(local, 'abstractDensity')}
+                    onChange={v => change({ abstractDensity: v })}
+                    onReset={() => change({ abstractDensity: undefined })}
+                  />
+                </div>
+
+                <Block name={zh.abstractLayoutBlock} open>
+                  {seg('abstractLayout')}
+                  {seg('abstractPalette')}
+                  <div className="paneHead mt-1">
+                    <span className="paneLabel">{zh.abstractPaperBlock}</span>
+                    <span className="paneMeta">{activeAbstractPaper.label}</span>
+                    <button
+                      type="button"
+                      title={zh.override}
+                      className={'inherit ' + (Object.hasOwn(local, 'abstractPaper') ? 'set' : '')}
+                      disabled={!Object.hasOwn(local, 'abstractPaper')}
+                      onClick={() => change({ abstractPaper: undefined })}
+                    >
+                      <RotateCcw size={11} />
+                    </button>
+                  </div>
+                  <div className="abstractPapers" role="group" aria-label={zh.abstractPaperBlock}>
+                    {ABSTRACT_PAPERS.map(paper => (
+                      <button
+                        key={paper.id}
+                        type="button"
+                        data-abstract-paper={paper.id}
+                        aria-pressed={abstractRecipe.paper === paper.id}
+                        title={paper.hint}
+                        onClick={() => change({ abstractPaper: paper.id })}
+                      >
+                        <span
+                          className="paperChip"
+                          style={{
+                            background: paper.baseHex,
+                            borderColor: paper.ruleHex
+                          }}
+                        />
+                        <span>{paper.shortLabel}</span>
+                      </button>
+                    ))}
+                  </div>
+                </Block>
+
+                <Block name={zh.abstractInfoBlock} open>
+                  {field('workTitle', 'f-workTitle')}
+                  {field('abstractShowPalette')}
+                  {field('editorialGear')}
+                  {job && <GearPanel />}
+
+                  {job && (
+                    <div
+                      className={'overrideRow ' + (dropActive ? 'dragOver' : '')}
+                      onDrop={e => bindDrop(e).catch(handleError)}
+                      onDragOver={e => {
+                        e.preventDefault()
+                        setDropActive(true)
+                      }}
+                      onDragLeave={() => setDropActive(false)}
+                    >
+                      <div className="overrideHead">
+                        <span>{zh.abstractOverrideTitle}</span>
+                        <button
+                          type="button"
+                          className="outlineBtn"
+                          onClick={run(async () => {
+                            const f = await api.pickAbstractImage()
+                            if (f) await actions.bind(f)
+                          })}
+                        >
+                          <ImagePlus />
+                          {zh.chooseAbstractAsset}
+                        </button>
+                      </div>
+                      <p className="hint">{zh.mapHint}</p>
+                      <AbstractStatus />
+                    </div>
+                  )}
+
+                  <div className="flex justify-between gap-2 mt-2">
+                    <button
+                      type="button"
+                      className="outlineBtn flex-1"
+                      onClick={run(actions.loadMap)}
+                    >
+                      <FileInput />
+                      {zh.loadMap}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!s.editorialMap}
+                      className="outlineBtn flex-1"
+                      onClick={run(actions.saveMap)}
+                    >
+                      <Save />
+                      {zh.saveMap}
+                    </button>
+                  </div>
+                </Block>
+              </>
+            )}
+          </div>
+        )}
+
         {tab === 'delivery' && (
           <div className="tabPane" data-tab-pane="delivery">
             <Block name={zh.delivery} open>
-              {seg('profile')}
+              <div className="field fieldSeg" data-field="deliveryMode">
+                <label id="lbl-deliveryMode">{zh.deliveryMode}</label>
+                <nav
+                  className="seg segBar"
+                  id="f-deliveryMode"
+                  role="group"
+                  aria-labelledby="lbl-deliveryMode"
+                >
+                  <button
+                    type="button"
+                    data-seg-value="follow"
+                    aria-pressed={!multiDeliver}
+                    onClick={() => {
+                      const nextProfile: Profile =
+                        spread && (p.activeProfile === 'art' || p.activeProfile === 'abstract')
+                          ? 'video'
+                          : p.activeProfile
+                      change({ deliverProfiles: undefined, profile: nextProfile })
+                    }}
+                  >
+                    {zh.deliveryFollow}
+                  </button>
+                  <button
+                    type="button"
+                    data-seg-value="multi"
+                    aria-pressed={multiDeliver}
+                    onClick={() => {
+                      const seed = deliverList.filter(
+                        k => !(spread && !global && (k === 'art' || k === 'abstract'))
+                      )
+                      change({
+                        deliverProfiles: (seed.length ? seed : ['master']) as DeliverProfile[]
+                      })
+                    }}
+                  >
+                    {zh.deliveryMulti}
+                  </button>
+                </nav>
+                <button
+                  type="button"
+                  title={zh.override}
+                  className={'inherit ' + (Object.hasOwn(local, 'deliverProfiles') ? 'set' : '')}
+                  disabled={!Object.hasOwn(local, 'deliverProfiles')}
+                  onClick={() => change({ deliverProfiles: undefined })}
+                >
+                  <RotateCcw size={11} />
+                </button>
+              </div>
+
+              {multiDeliver ? (
+                <div className="deliverBlock">
+                  <div className="deliverGrid" role="group" aria-label={fieldLabel('deliverProfiles')}>
+                    {(DELIVER_PROFILE_ORDER as DeliverProfile[]).map(k => {
+                      const checked = selectedDeliver.includes(k)
+                      const isSingleOnly = (k === 'art' || k === 'abstract') && spread && !global
+                      return (
+                        <button
+                          key={k}
+                          type="button"
+                          data-deliver-profile={k}
+                          aria-pressed={checked}
+                          disabled={isSingleOnly}
+                          title={checked && selectedDeliver.length <= 1 ? zh.deliveryMinOne : undefined}
+                          onClick={() => toggleDeliverProfile(k)}
+                        >
+                          <span className="deliverCheck" aria-hidden="true">
+                            {checked && <Check size={10} strokeWidth={2.5} />}
+                          </span>
+                          <span>{valueLabel(k)}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <p className="hint">{zh.deliveryMultiHint}</p>
+                </div>
+              ) : (
+                <>
+                  {seg('profile')}
+                  <p className="hint">
+                    {zh.deliveryActiveCurrent}：{deliverList.map(valueLabel).join(' + ')} ·{' '}
+                    {zh.deliveryFollowHint}
+                  </p>
+                </>
+              )}
+
               {field('preset')}
-              {o.profile === 'art' && <p className="hint">{zh.exportInfo}</p>}
-              {(o.profile === 'video' || o.profile === 'both') && (
+              {!multiDeliver && o.profile === 'art' && <p className="hint">{zh.exportInfo}</p>}
+              {deliverSet.has('abstract') && <p className="hint">{zh.abstractExportInfo}</p>}
+
+              {deliverSet.has('video') && (
                 <>
                   {field('videoBase')}
                   <DarkroomSlider
@@ -768,7 +1146,7 @@ export function InspectorPanel() {
                   />
                 </>
               )}
-              {o.profile !== 'video' && (
+              {deliverSet.has('master') && (
                 <>
                   {seg('masterCanvas')}
                   {field('masterMaxEdge')}
