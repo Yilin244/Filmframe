@@ -1,8 +1,10 @@
-// 艺术档：照片像素 1:1 直通 + 程序化厚涂油画（刮刀 / 干笔飞白 / 晕染），以正片叠底吃进纸底
+// 艺术档：照片像素 1:1 直通 + art-5.0 程序化厚涂油画（保边底稿归纳 / 卷曲流场 / 1–5 档写意 / 0–4 档山脉河流云雾破界延展）
 import {createHash} from 'node:crypto'
-import {fontSpec} from './theme.mjs'
+import * as themeMod from './theme.mjs'
+const fontSpec=themeMod.fontSpec||(spec=>spec)
 import {paletteOf} from './palette.mjs'
 import {buildOrganicField} from './art-silhouette.mjs'
+import {resolveArtRecipe} from './document/art-presets.mjs'
 import sharp from 'sharp'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -11,7 +13,7 @@ import {captionFor} from './overlay.mjs'
 import {outputExif} from './exif.mjs'
 import {jpegWithExif} from './renderer.mjs'
 
-export const ART_IMPL='art-4.2'
+export const ART_IMPL='art-5.0'
 const PAPER=[245,234,212],PAPER_AGE=[10,14,20]
 const INK='#3E2B1D',MUTED='#69523D'
 const PAINT_MAX_EDGE=7680,SEED=20261212
@@ -21,7 +23,9 @@ function fitSize(width,height,maxWidth,maxHeight){
   return {width:width*scale,height:height*scale}
 }
 
-export function artLayout(image,options){
+export function artLayout(image,options={}){
+  const recipe=resolveArtRecipe(options)
+  const extend=recipe.extend
   const content=Math.max(128,image.width)
   const side=content*.167,top=content*.077,bottom=content*.080
   const portrait=image.height>image.width
@@ -35,7 +39,8 @@ export function artLayout(image,options){
   const nextRow=top+image.height+content*.052
   const rowHeight=Math.max(study.height,textHeight)
   const paintTop=paired?nextRow+(rowHeight-study.height)/2:nextRow
-  const textTop=paired?nextRow+(rowHeight-textHeight)/2:paintTop+study.height+content*.054
+  const textGap=!paired&&extend>=4?.105:!paired&&extend>=3?.080:.054
+  const textTop=paired?nextRow+(rowHeight-textHeight)/2:paintTop+study.height+content*textGap
   const fullWidth=content+2*side,fullHeight=Math.max(paintTop+study.height,textTop+textHeight)+bottom
   const cap=options.masterMaxEdge===undefined||options.masterMaxEdge==='auto'?65500:Math.min(65500,Number(options.masterMaxEdge))
   const scale=Math.min(1,cap/Math.max(fullWidth,fullHeight))
@@ -149,14 +154,105 @@ async function blurRaw(buf,w,h,sigma,channels=3){
   if(channels===1)image.toColourspace('b-w')
   return image.raw().toBuffer()
 }
-// 颜料比照片略艳：围绕亮度放大色差，再叠一点逐笔的明度抖动
-function tone(r,g,b,j){
-  const gray=(r*.2126+g*.7152+b*.0722)*j
-  return [gray+(r*j-gray)*1.16,gray+(g*j-gray)*1.16,gray+(b*j-gray)*1.16]
+const clamp01=v=>v<0?0:v>1?1:v
+const smoothstep=(e0,e1,x)=>{const d=e1-e0,t=clamp01(Math.abs(d)<1e-6?(x>=e1?1:0):(x-e0)/d);return t*t*(3-2*t)}
+function kuwaharaPass(buf,w,h,kr,power){
+  const sw=w+1,sh=h+1,N=sw*sh
+  const sR=new Float64Array(N),sG=new Float64Array(N),sB=new Float64Array(N),sQ=new Float64Array(N)
+  for(let y=0;y<h;y++){
+    let rAcc=0,gAcc=0,bAcc=0,qAcc=0
+    const row=y*w,outRow=(y+1)*sw,prevRow=y*sw
+    for(let x=0;x<w;x++){
+      const p=(row+x)*3,r=buf[p],g=buf[p+1],b=buf[p+2]
+      rAcc+=r;gAcc+=g;bAcc+=b;qAcc+=r*r+g*g+b*b
+      const idx=outRow+x+1,top=prevRow+x+1
+      sR[idx]=sR[top]+rAcc;sG[idx]=sG[top]+gAcc;sB[idx]=sB[top]+bAcc;sQ[idx]=sQ[top]+qAcc
+    }
+  }
+  const out=Buffer.allocUnsafe(w*h*3)
+  const box=(xa,ya,xb,yb)=>{
+    const i00=ya*sw+xa,i10=ya*sw+(xb+1),i01=(yb+1)*sw+xa,i11=(yb+1)*sw+(xb+1)
+    const cnt=(xb-xa+1)*(yb-ya+1)
+    const r=sR[i11]-sR[i10]-sR[i01]+sR[i00]
+    const g=sG[i11]-sG[i10]-sG[i01]+sG[i00]
+    const b=sB[i11]-sB[i10]-sB[i01]+sB[i00]
+    const q=sQ[i11]-sQ[i10]-sQ[i01]+sQ[i00]
+    const mr=r/cnt,mg=g/cnt,mb=b/cnt
+    const vr=Math.max(0,q/cnt-(mr*mr+mg*mg+mb*mb))
+    const wgt=1/Math.pow(vr+24,power)
+    return [mr,mg,mb,wgt]
+  }
+  for(let y=0;y<h;y++){
+    const ym=y-kr<0?0:y-kr,yp=y+kr>=h?h-1:y+kr
+    for(let x=0;x<w;x++){
+      const xm=x-kr<0?0:x-kr,xp=x+kr>=w?w-1:x+kr
+      const q0=box(xm,ym,x,y),q1=box(x,ym,xp,y),q2=box(xm,y,x,yp),q3=box(x,y,xp,yp)
+      const ws=q0[3]+q1[3]+q2[3]+q3[3]
+      const o=(y*w+x)*3
+      out[o]=Math.min(255,Math.max(0,Math.round((q0[0]*q0[3]+q1[0]*q1[3]+q2[0]*q2[3]+q3[0]*q3[3])/ws)))
+      out[o+1]=Math.min(255,Math.max(0,Math.round((q0[1]*q0[3]+q1[1]*q1[3]+q2[1]*q2[3]+q3[1]*q3[3])/ws)))
+      out[o+2]=Math.min(255,Math.max(0,Math.round((q0[2]*q0[3]+q1[2]*q1[3]+q2[2]*q2[3]+q3[2]*q3[3])/ws)))
+    }
+  }
+  return out
+}
+async function simplifyUnderpainting(src,w,h,abstraction){
+  if(abstraction<=20)return {simp:src,barrierSrc:src}
+  const absT=clamp01((abstraction-20)/80)
+  const cap=1600,maxDim=Math.max(w,h)
+  const bw=maxDim>cap?Math.max(24,Math.round(w*cap/maxDim)):w
+  const bh=maxDim>cap?Math.max(24,Math.round(h*cap/maxDim)):h
+  let work=maxDim>cap?await sharp(src,{raw:{width:w,height:h,channels:3}}).resize(bw,bh,{fit:'fill',kernel:'cubic'}).raw().toBuffer():src
+  const kr=Math.max(2,Math.round(Math.min(bw,bh)*(.0042+.0155*Math.pow(absT,1.15))))
+  const power=3.2+2.6*absT
+  let simpWork=kuwaharaPass(work,bw,bh,kr,power)
+  if(abstraction>=72){
+    const kr2=Math.max(2,Math.round(kr*.85))
+    const pass2=kuwaharaPass(simpWork,bw,bh,kr2,power+.8)
+    const p2Mix=smoothstep(72,84,abstraction)
+    if(p2Mix>=.99)simpWork=pass2
+    else for(let i=0;i<simpWork.length;i++)simpWork[i]=Math.round(simpWork[i]*(1-p2Mix)+pass2[i]*p2Mix)
+  }
+  if(abstraction>=58){
+    // 高档位下凝聚色块层次，令碎小渐变归纳成概括色阶平面
+    const qMix=smoothstep(58,96,abstraction)*.28,step=18+10*smoothstep(72,96,abstraction)
+    for(let i=0;i<simpWork.length;i++){
+      const q=Math.round(simpWork[i]/step)*step
+      simpWork[i]=Math.min(255,Math.max(0,Math.round(simpWork[i]*(1-qMix)+q*qMix)))
+    }
+  }
+  const simpFull=maxDim>cap?await sharp(simpWork,{raw:{width:bw,height:bh,channels:3}}).resize(w,h,{fit:'fill',kernel:'cubic'}).raw().toBuffer():simpWork
+  const simpMix=smoothstep(20,62,abstraction),barrierMix=smoothstep(24,80,abstraction)*.88
+  const simp=Buffer.allocUnsafe(src.length),barrierSrc=Buffer.allocUnsafe(src.length)
+  for(let i=0;i<src.length;i++){
+    simp[i]=Math.round(src[i]*(1-simpMix)+simpFull[i]*simpMix)
+    barrierSrc[i]=Math.round(src[i]*(1-barrierMix)+simpFull[i]*barrierMix)
+  }
+  return {simp,barrierSrc}
+}
+// 颜料调色盘：依据 chroma 与 abstraction 引入受控亮部微暖/暗部微冷色偏及逐笔印象派色彩跃动
+function tone(r,g,b,j,chroma=54,abstraction=42,rnd=null){
+  const satGain=.85+(chroma/100)*.63
+  const splitAmt=clamp01((chroma/100)*.52+(abstraction/100)*.48)
+  const lum0=(r*.2126+g*.7152+b*.0722)/255
+  const warmW=smoothstep(.54,.84,lum0)*(1-.55*smoothstep(.88,.99,lum0))*splitAmt
+  const coolW=smoothstep(.46,.14,lum0)*splitAmt
+  let sr=r+warmW*11-coolW*8,sg=g+warmW*5-coolW*2,sb=b-warmW*9+coolW*11
+  if(rnd&&abstraction>18){
+    const wobble=(.015+.095*Math.pow(abstraction/100,1.3))*(.6+.6*chroma/100)*84
+    const dt=(rnd()-.5)*wobble
+    sr+=dt;sb-=dt*.85;sg+=(rnd()-.5)*wobble*.5
+  }
+  const gray=(sr*.2126+sg*.7152+sb*.0722)*j
+  return [
+    Math.min(255,Math.max(0,gray+(sr*j-gray)*satGain)),
+    Math.min(255,Math.max(0,gray+(sg*j-gray)*satGain)),
+    Math.min(255,Math.max(0,gray+(sb*j-gray)*satGain))
+  ]
 }
 
 function stroke(c,x0,y0,ang,len,wid,r,g,b,r2,g2,b2,alpha,thick,dry,knife,rnd){
-  const {W,H,w,h,padL,padT,col,cov,hgt,edgeD,barrier,layer,sample,bristles,organic,skyStroke,protect}=c
+  const {W,H,w,h,padL,padT,col,cov,hgt,edgeD,barrier,layer,sample,bristles,organic,skyStroke,protect,cutScale=1,curveAmp=.105,thickScale=1}=c
   const cs=Math.cos(ang),sn=Math.sin(ang),hw=wid/2
   const x1=x0+cs*len,y1=y0+sn*len
   const xa=Math.max(0,Math.floor(Math.min(x0,x1)-hw)),xb=Math.min(W-1,Math.ceil(Math.max(x0,x1)+hw))
@@ -168,7 +264,7 @@ function stroke(c,x0,y0,ang,len,wid,r,g,b,r2,g2,b2,alpha,thick,dry,knife,rnd){
     for(let x=xa;x<=xb;x++){
       const dx=x-x0,dy=y-y0,u=dx*cs+dy*sn
       if(u<0||u>len)continue
-      const v=dy*cs-dx*sn+hw*.105*Math.sin(phase+u/len*3.6),av=v<0?-v:v
+      const v=dy*cs-dx*sn+hw*curveAmp*Math.sin(phase+u/len*3.6),av=v<0?-v:v
       if(av>hw)continue
       const e=(1-av/hw)/soft
       if(e<=0)continue
@@ -186,7 +282,7 @@ function stroke(c,x0,y0,ang,len,wid,r,g,b,r2,g2,b2,alpha,thick,dry,knife,rnd){
         const ix=x<padL?0:x>=padL+w?w-1:x-padL
         const p=(iy*w+ix)*3
         const delta=Math.abs(barrier[p]-barrier[sample])+Math.abs(barrier[p+1]-barrier[sample+1])+Math.abs(barrier[p+2]-barrier[sample+2])
-        const cut=layer===0?148:layer===1?170:layer===2?104:layer===3?74:52
+        const cut=(layer===0?148:layer===1?170:layer===2?104:layer===3?74:52)*cutScale
         if(delta>cut*1.7)continue
         if(delta>cut*.55)a*=Math.max(0,(cut*1.7-delta)/(cut*1.15))
       }
@@ -203,64 +299,79 @@ function stroke(c,x0,y0,ang,len,wid,r,g,b,r2,g2,b2,alpha,thick,dry,knife,rnd){
       cov[i]+=a*(1-cov[i])
       const ridge=knife?.75+.7*s*s*s:.55+.25*load
       const hb=Math.min(nbH-1,((s*.5+.5)*nbH)|0)
-      const target=thick*ridge*(.85+.3*hash2(hb,seed+17))*(1-.3*t)
+      const target=thick*thickScale*ridge*(.85+.3*hash2(hb,seed+17))*(1-.3*t)
       hgt[i]+=(target-hgt[i])*a
     }
   }
 }
 
-// 边缘特征顺切线甩尾收尖笔触：笔宽沿 t 渐窄收尖、干笔飞白渐疏，且在安全缓冲带外缘平滑衰减归零
-function tailStroke(c,x0,y0,ang,len,wid,r,g,b,r2,g2,b2,alpha,thick,dry,rnd){
-  const {W,H,w,h,padL,padT,padR,padB,col,cov,hgt}=c
+// 边缘特征顺切线甩尾收尖笔触：入笔柔和、无锯齿宽条纹，且在安全缓冲带外缘（outF>=0.93）严格归零
+function tailStroke(c,x0,y0,ang,len,wid,r,g,b,r2,g2,b2,alpha,thick,dry,rnd,taper=.78,knife=false,softness=null){
+  const {W,H,w,h,padL,padT,padR,padB,col,cov,hgt,thickScale=1}=c
   const cs=Math.cos(ang),sn=Math.sin(ang),hw0=wid/2
   const x1=x0+cs*len,y1=y0+sn*len
   const xa=Math.max(0,Math.floor(Math.min(x0,x1)-hw0)),xb=Math.min(W-1,Math.ceil(Math.max(x0,x1)+hw0))
   const ya=Math.max(0,Math.floor(Math.min(y0,y1)-hw0)),yb=Math.min(H-1,Math.ceil(Math.max(y0,y1)+hw0))
-  const nb=Math.max(3,Math.round(wid/2.6)),nbH=Math.max(3,Math.round(wid/6)),seed=(rnd()*1e9)|0
-  const phase=rnd()*6.283,segment=Math.max(2.5,wid*.32)
+  const nb=Math.max(4,Math.round(wid/2.4)),nbH=Math.max(3,Math.round(wid/6)),seed=(rnd()*1e9)|0
+  const phase=rnd()*6.283,segment=Math.max(2.5,Math.min(9,wid*.22)),soft=softness??(knife?.18:.44)
+  let maxOut=0
   for(let y=ya;y<=yb;y++){
     const oy=y<padT?(padT-y)/Math.max(1,padT):y>=padT+h?(y-(padT+h-1))/Math.max(1,padB):0
+    const outY=y<padT?padT-y:y>=padT+h?y-(padT+h-1):0
     for(let x=xa;x<=xb;x++){
       const dx=x-x0,dy=y-y0,u=dx*cs+dy*sn
       if(u<0||u>len)continue
       const t=u/len
-      const hw=hw0*(1-.78*t)
+      const lead=t<.14?smoothstep(0,.14,t):1
+      const hw=hw0*(1-taper*t)*(.55+.45*lead)
       if(hw<.55)continue
-      const v=dy*cs-dx*sn+hw*.14*Math.sin(phase+t*4.1),av=v<0?-v:v
+      const v=dy*cs-dx*sn+hw*.11*Math.sin(phase+t*3.8),av=v<0?-v:v
       if(av>hw)continue
       const ox=x<padL?(padL-x)/Math.max(1,padL):x>=padL+w?(x-(padL+w-1))/Math.max(1,padR):0
       const outF=Math.hypot(ox,oy)
-      const safe=outF<=.58?1:outF>=.96?0:1-((outF-.58)/.38)*((outF-.58)/.38)*(3-2*(outF-.58)/.38)
+      const safe=outF<=.54?1:outF>=.93?0:1-((outF-.54)/.39)*((outF-.54)/.39)*(3-2*(outF-.54)/.39)
       if(safe<=.01)continue
-      const e=(1-av/hw)/.34
+      const e=(1-av/hw)/soft
       if(e<=0)continue
       const ef=e>1?1:e*e*(3-2*e),s=v/hw
       const bi=Math.min(nb-1,((s*.5+.5)*nb)|0)
-      const load=.56+.44*hash2(bi,seed),dep=(1-dry*t*t)*(1-.52*t)
-      if(t>.68+.30*hash2(bi>>1,seed+29)+.12*(1-s*s))continue
-      if(hash2(bi*31+seed,(u/segment)|0)>load*dep*1.18)continue
-      const a=alpha*ef*Math.min(1,load*dep*1.22)*safe
-      if(a<.025)continue
+      const load=.66+.34*hash2(bi,seed),dep=(1-dry*t*t*.82)*(1-.40*t)
+      if(t>.74+.26*hash2(bi>>1,seed+29)+.10*(1-s*s))continue
+      const cell=hash2(bi*31+seed,(u/segment)|0)
+      if(t>.52&&cell>load*dep*1.32)continue
+      const texMod=.72+.28*cell
+      const a=alpha*ef*lead*Math.min(1,load*dep*1.18)*texMod*safe
+      if(a<.02)continue
       const i=y*W+x,i3=i*3,mix=(.5+.5*Math.sin(s*2.2+phase))*.45
       col[i3]+=(r+(r2-r)*mix-col[i3])*a
       col[i3+1]+=(g+(g2-g)*mix-col[i3+1])*a
       col[i3+2]+=(b+(b2-b)*mix-col[i3+2])*a
       cov[i]+=a*(1-cov[i])
       const hb=Math.min(nbH-1,((s*.5+.5)*nbH)|0)
-      const target=thick*(.55+.25*load)*(.85+.3*hash2(hb,seed+17))*(1-.65*t)
+      const target=thick*thickScale*(knife?.70+.55*s*s:.55+.25*load)*(.85+.3*hash2(hb,seed+17))*(1-.60*t)
       hgt[i]+=(target-hgt[i])*a
+      const outX=x<padL?padL-x:x>=padL+w?x-(padL+w-1):0
+      const dOut=Math.max(outX,outY)
+      if(dOut>maxOut)maxOut=dOut
     }
   }
+  return maxOut
 }
 // Underpaint, planes, modelling, small contours, selected glints.
-// Radius is tied to the short axis. A long panorama must not lose its towers.
-const LAYERS=u=>[
-  [u/27,1.13,.94,1,.15,true],
-  [u/53,1.24,.93,.90,.23,true],
-  [u/107,1.32,.91,.80,.30,true],
-  [u/225,1.39,.92,.69,.32,false],
-  [u/500,1.40,.95,.53,.25,false]
-].map(([r,spacing,alpha,thick,dry,knife],index)=>({r:Math.max([6,4,2.8,1.6,1][index],r),spacing,alpha,thick,dry,knife,index}))
+// Radius is tied to the short axis and scaled by brushScale with safe bounds.
+const LAYERS=(u,brushScale=1)=>{
+  const floors=[3.2,2.2,1.6,1.0,0.8],caps=[u*.10,u*.065,u*.04,u*.025,u*.015]
+  return [
+    [u/27,1.13,.94,1,.15,true],
+    [u/53,1.24,.93,.90,.23,true],
+    [u/107,1.32,.91,.80,.30,true],
+    [u/225,1.39,.92,.69,.32,false],
+    [u/500,1.40,.95,.53,.25,false]
+  ].map(([r,spacing,alpha,thick,dry,knife],index)=>({
+    r:Math.min(Math.max(floors[index],caps[index]),Math.max(floors[index],r*brushScale)),
+    spacing,alpha,thick,dry,knife,index
+  }))
+}
 
 // Integrate the structure tensor on a small neighbourhood. Include colour
 // edges even when two opposing slopes have similar luminance.
@@ -327,16 +438,18 @@ function envelope(src,w,h,seed){
   }
   return edge
 }
-async function paintOil(src,w,h,guide=[],edgeMode='organic',pad={left:0,right:0,top:0,bottom:0},signal){
+async function paintOil(src,w,h,guide=[],edgeMode='organic',pad={left:0,right:0,top:0,bottom:0},signal,recipe=resolveArtRecipe({}),kScale=1){
   const seed=createHash('sha256').update(src).digest().readUInt32LE(0)
   const rnd=rng(seed),unit=Math.min(w,h),organic=edgeMode!=='vignette'
-  const padL=organic?pad.left:0,padR=organic?pad.right:0,padT=organic?pad.top:0,padB=organic?pad.bottom:0
+  const {style,extend,brushScale,abstraction,impasto,chroma}=recipe
+  const activeExtend=organic?extend:0
+  const padL=activeExtend>0?pad.left:0,padR=activeExtend>0?pad.right:0,padT=activeExtend>0?pad.top:0,padB=activeExtend>0?pad.bottom:0
   const W=w+padL+padR,H=h+padT+padB
   const col=new Float32Array(W*H*3),cov=new Float32Array(W*H),hgt=new Float32Array(W*H)
   const bristles=new Float32Array(W*H)
   let edgeD,org=null
   if(organic){
-    org=await buildOrganicField(src,w,h,guide,seed)
+    org=await buildOrganicField(src,w,h,guide,seed,activeExtend)
     edgeD=new Float32Array(W*H)
     for(let Y=0;Y<H;Y++){
       const inY=Y>=padT&&Y<padT+h
@@ -348,32 +461,70 @@ async function paintOil(src,w,h,guide=[],edgeMode='organic',pad={left:0,right:0,
         const p=org.presenceAt(u,v)
         const rib=org.ribbonAt(u,v)
         if(inX&&inY){
-          // 仅真正冲到下半区/河口边界的特征保持满权重衔接弯曲延展，其余外缘留出柔和纸边消融带
+          // 真正冲出画框的特征（河流/左右山脉余脉/云气）在边界内侧保留全权重衔接，其余外缘留出柔和纸边消融带
           const rim=Math.min(u,v,1-u,1-v)
-          const allowTouch=rib>=.48&&(v>.54||v<.06)
-          const softRim=allowTouch?1:Math.min(1,Math.max(0,(rim-.012)/.048))
+          let allowTouch=activeExtend>0&&rib>=.48&&(v>.54||v<.06)
+          if(!allowTouch&&activeExtend>0&&org.mountainExits?.length){
+            for(const m of org.mountainExits){
+              if((m.side==='left'&&u<.14)||(m.side==='right'&&u>.86))if(v>=m.skyTop-.03&&v<=m.baseV+.05){allowTouch=true;break}
+            }
+          }
+          if(!allowTouch&&activeExtend>=2&&org.foliageExits?.length&&v>.68){
+            for(const f of org.foliageExits)if(Math.hypot(u-f.u,v-f.v)<.16){allowTouch=true;break}
+          }
+          const softRim=allowTouch?Math.max(.85,Math.min(1,Math.max(0,(rim-.002)/.028))):Math.min(1,Math.max(0,(rim-.012)/.048))
           edgeD[Y*W+X]=p*softRim
         }else{
           const ox=X<padL?(padL-X)/Math.max(1,padL):X>=padL+w?(X-(padL+w-1))/Math.max(1,padR):0
           const outD=Math.hypot(ox,oy)
-          edgeD[Y*W+X]=rib>.50&&v>.54&&outD<.28?p*(1-outD/.28)*.80:0
+          let extEdge=activeExtend>0&&rib>.46&&v>.54&&outD<.28?p*(1-outD/.28)*.82:0
+          if(activeExtend>0&&outD<.22&&org.mountainExits?.length){
+            for(const m of org.mountainExits){
+              if((m.side==='left'&&X<padL)||(m.side==='right'&&X>=padL+w))
+                if(v>=m.skyTop-.02&&v<=m.baseV+.04)extEdge=Math.max(extEdge,p*(1-outD/.22)*.82)
+            }
+          }
+          edgeD[Y*W+X]=extEdge
         }
       }
     }
   }else{
     edgeD=envelope(src,w,h,seed)
   }
-  const barrier=await blurRaw(src,w,h,Math.max(.55,unit/1550))
-  const ctx={W,H,w,h,padL,padT,padR,padB,col,cov,hgt,edgeD,barrier,bristles,organic,skyStroke:false}
-  for(const L of LAYERS(unit)){
-    const n=L.index,r=L.r,step=Math.max(1.25,r*L.spacing)
-    const ref=n===4?barrier:await blurRaw(src,w,h,r*[.46,.31,.25,.20][n])
+  const {simp,barrierSrc}=await simplifyUnderpainting(src,w,h,abstraction)
+  const barrier=await blurRaw(barrierSrc,w,h,Math.max(.55,unit/1550))
+  const cutScale=.70+1.15*(abstraction/100)
+  const curveAmp=.105+.14*clamp01((abstraction-20)/80)
+  const thickScale=.55+.75*(impasto/100)
+  const absFlow=clamp01((abstraction-15)/85)
+  const curlAt=(u,v)=>{
+    const eps=.015
+    const psi=(uu,vv)=>vnoise(uu*3.6+1.1,vv*3.6+2.3,32,seed+193)+.45*vnoise(uu*7.5+4.1,vv*7.5+5.7,64,seed+211)
+    const cx=(psi(u,v+eps)-psi(u,v-eps))/(2*eps)
+    const cy=-(psi(u+eps,v)-psi(u-eps,v))/(2*eps)
+    return [cx,cy]
+  }
+  const ctx={W,H,w,h,padL,padT,padR,padB,col,cov,hgt,edgeD,barrier,bristles,organic,skyStroke:false,cutScale,curveAmp,thickScale}
+  for(const L of LAYERS(unit,brushScale)){
+    const n=L.index,r=L.r,step=Math.max(1.15,r*L.spacing)
+    if(n===3&&abstraction>=82)continue
+    const refBase=n===4?barrier:simp
+    const blurSigma=r*[.46,.31,.25,.20][n]*(abstraction>=60?Math.max(.55,1-(abstraction-55)/100):1)
+    const ref=n===4?barrier:await blurRaw(refBase,w,h,blurSigma)
     ctx.layer=n
     for(let gy=0;gy<h;gy+=step){
       signal?.throwIfAborted()
       for(let gx=0;gx<w;gx+=step){
-        const x=(gx+rnd()*step)|0,y=(gy+rnd()*step)|0
-        if(x>=w||y>=h)continue
+        const x0=(gx+rnd()*step)|0,y0=(gy+rnd()*step)|0
+        if(x0>=w||y0>=h)continue
+        const u0=x0/w,v0=y0/h
+        let x=x0,y=y0
+        if(absFlow>.02){
+          const [cx,cy]=curlAt(u0,v0)
+          const wShift=unit*.014*absFlow*(n===0?1.2:n===1?.9:.5)
+          x=Math.min(w-1,Math.max(0,Math.round(x0+cx*wShift*.08)))
+          y=Math.min(h-1,Math.max(0,Math.round(y0+cy*wShift*.08)))
+        }
         const X=x+padL,Y=y+padT,I=Y*W+X,i=y*w+x,j=i*3,J=I*3
         const d=edgeD[I]
         if(d<(n>=3?(organic?.20:.26):(organic?.038:.025)))continue
@@ -390,10 +541,15 @@ async function paintOil(src,w,h,guide=[],edgeMode='organic',pad={left:0,right:0,
         let kind=''
         for(const {box:[l,t,b,d0],kind:k} of guide)if(u>=l&&u<=b&&v>=t&&v<=d0)kind=k
         const focus=kind==='focus'
+        if(n===3&&abstraction>=60&&!focus){
+          if(rnd()<Math.min(.84,.36+(abstraction-60)/48))continue
+        }
         const err=Math.abs(col[J]-ref[j])+Math.abs(col[J+1]-ref[j+1])+Math.abs(col[J+2]-ref[j+2])
         if(n>=2&&cov[I]>.86&&err<(focus?7:rb>.45?[0,0,16,20,26][n]:[0,0,33,40,52][n]))continue
         const f=unit>r*2+2?field(ref,x,y,w,h,r):{strength:0,coherence:0,angle:0}
         const strength=f.strength,linear=f.coherence>.48
+        if(n===2&&abstraction>=82&&!focus&&(strength<26||rnd()<.58))continue
+        if(n===1&&abstraction>=84&&cov[I]>.66&&rnd()<.16)continue
         const sky=kind==='sky'||(sw>.35)||(!kind&&v<.32&&strength<14)
         const water=kind==='water'||(!kind&&v>.56&&linear&&Math.abs(f.angle)<.13)
         const snow=kind==='snow'||(ref[j]+ref[j+1]+ref[j+2]>578&&strength<20)
@@ -405,54 +561,68 @@ async function paintOil(src,w,h,guide=[],edgeMode='organic',pad={left:0,right:0,
         let angle=linear&&strength>9?f.angle:flow
         if(water&&strength<35||sky&&strength<20||snow&&strength<11)angle=flow*.21
         if(tree&&strength<26)angle=Math.PI/2+flow*.25
-        angle+=(rnd()-.5)*(linear&&strength>14?.18:soft?.24:.63)
+        if(absFlow>.02){
+          const [cx,cy]=curlAt(u,v)
+          const curlAng=Math.atan2(cy,cx)
+          const diff=Math.atan2(Math.sin(curlAng-angle),Math.cos(curlAng-angle))
+          const lock=linear&&strength>20?.12:.36
+          angle+=diff*lock*absFlow
+        }
+        angle+=(rnd()-.5)*(linear&&strength>14?.18:soft?.24:.63)*(1+.22*absFlow)
         const narrow=n>=2&&(linear||focus)
         const edgeShrink=organic&&n===0&&pr>.4&&d<.92?.72:1
-        const length=r*(2.4+2.6*rnd())*(n===0?1.35:sky?1.62:tree?.79:water?1.18:linear?1:.7)*edgeShrink*(sw>.35?1.18:1)
+        const stretch=1+.35*Math.pow(absFlow,1.1)
+        const styleLen=style===1&&n>=3?.86:1
+        const length=r*(2.4+2.6*rnd())*(n===0?1.35:sky?1.62:tree?.79:water?1.18:linear?1:.7)*edgeShrink*(sw>.35?1.18:1)*stretch*styleLen
         const width=r*(1.38+.75*rnd())*(n===0?1.49:narrow?.78:soft?1.21:1)*edgeShrink
         const x2=Math.min(w-1,Math.max(0,Math.round(x-Math.sin(angle)*r*.58)))
         const y2=Math.min(h-1,Math.max(0,Math.round(y+Math.cos(angle)*r*.58)))
-        const b=3*(y2*w+x2),value=1+(rnd()-.5)*(soft?.047:.10)
+        const b=3*(y2*w+x2),value=1+(rnd()-.5)*(soft?.047:.10)*(1+.35*absFlow)
         const origin=rnd()>.5?.38:.62
         ctx.sample=j
         ctx.protect=rb>.45
         // 用连续系数 sMix 过渡薄涂淡天与厚涂山体，杜绝任意阈值跳变台阶
         const sMix=organic?Math.max(0,Math.min(1,(sw-.15)/.55)):0
         ctx.skyStroke=sMix>.45
-        // 关键防串色：山脊线附近（非天空侧）与细窄河道/护栏主带取锐利 barrier 颜色而非大半径 blurRaw，避免深蓝天空渗进雪山或褐土渗进细河！
+        // 关键防串色：山脊线附近与细窄河道主带取锐利 barrier 颜色而非大半径 blurRaw，避免深蓝天空渗进雪山
         const nearRidge=organic&&org&&org.skyConfidence>.25&&sw<.08&&n<=2&&Math.abs(v-org.skylineAt(u))<.048
         const srcRef=(nearRidge||(organic&&rb>.55&&n<=2))?barrier:ref
         // 退淡天空区混入柔白气韵提亮，彻底消除深蓝天空在暖纸上正片叠底产生的脏蓝边
         const lift=sMix*(.22+(1-d)*.50)
-        let [c1r,c1g,c1b]=tone(srcRef[j],srcRef[j+1],srcRef[j+2],value)
-        let [c2r,c2g,c2b]=tone(srcRef[b],srcRef[b+1],srcRef[b+2],value)
+        let [c1r,c1g,c1b]=tone(srcRef[j],srcRef[j+1],srcRef[j+2],value,chroma,abstraction,rnd)
+        let [c2r,c2g,c2b]=tone(srcRef[b],srcRef[b+1],srcRef[b+2],value,chroma,abstraction,rnd)
         if(lift>.02){
           c1r+=(244-c1r)*lift;c1g+=(241-c1g)*lift;c1b+=(234-c1b)*lift
           c2r+=(244-c2r)*lift;c2g+=(241-c2g)*lift;c2b+=(234-c2b)*lift
         }
         const alphaScale=1-sMix*(.36-.30*d)
-        const thickScale=(1-sMix)*(sky?.52:1)+sMix*.28
-        const dryVal=Math.min(.92,L.dry+(1-d)*.38+sMix*.24)
+        const thickScaleLocal=(1-sMix)*(sky?.52:1)+sMix*.28
+        const dryExtra=abstraction>=80&&n>=1&&n<=2?.14*((abstraction-80)/20):0
+        const dryVal=Math.min(.94,L.dry+(1-d)*.38+sMix*.24+dryExtra-(style===1&&n>=3?.06:0))
         stroke(ctx,X-origin*length*Math.cos(angle),Y-origin*length*Math.sin(angle),angle,length,width,
           c1r,c1g,c1b,c2r,c2g,c2b,
-          L.alpha*alphaScale,L.thick*thickScale,dryVal,L.knife&&sMix<.45,rnd)
+          L.alpha*alphaScale,L.thick*thickScaleLocal,dryVal,L.knife&&sMix<.45,rnd)
       }
     }
   }
   ctx.skyStroke=false
-  // Rescue a missed junction with short, tangential strokes, never a pixel copy.
-  const r=Math.max(1.5,unit/600),step=Math.max(1,Math.floor(r*.84))
-  ctx.layer=5
-  for(let y=step*2;y<h-step*2;y+=step)for(let x=step*2;x<w-step*2;x+=step){
-    const X=x+padL,Y=y+padT,I=Y*W+X,i=y*w+x,j=i*3,J=I*3
-    if(edgeD[I]<.49)continue
-    const err=Math.abs(col[J]-barrier[j])+Math.abs(col[J+1]-barrier[j+1])+Math.abs(col[J+2]-barrier[j+2])
-    if(err<92)continue
-    const {angle,strength}=field(barrier,x,y,w,h,r)
-    if(strength<14&&err<(organic&&org&&org.ribbonAt(x/w,y/h)>.45?92:130))continue
-    const brush=tone(barrier[j],barrier[j+1],barrier[j+2],.96+rnd()*.08)
-    ctx.sample=j
-    stroke(ctx,X-r*Math.cos(angle),Y-r*Math.sin(angle),angle,r*3.2,r*2.35,...brush,...brush,.96,.59,.19,false,rnd)
+  // 细节修补层（L5）：低/中抽象度保留切向短笔锋；高抽象度（>=58）完全关闭以保证大块面画意；style=1 强化细腻修补
+  if(abstraction<58){
+    const fineScale=Math.min(1.5,Math.max(.65,brushScale))
+    const r=Math.max(1.2,unit/600*fineScale),step=Math.max(1,Math.floor(r*(style===1?.72:.84)))
+    const errCut=style===1?64:92,strengthFloor=style===1?9:14
+    ctx.layer=5
+    for(let y=step*2;y<h-step*2;y+=step)for(let x=step*2;x<w-step*2;x+=step){
+      const X=x+padL,Y=y+padT,I=Y*W+X,i=y*w+x,j=i*3,J=I*3
+      if(edgeD[I]<.49)continue
+      const err=Math.abs(col[J]-barrier[j])+Math.abs(col[J+1]-barrier[j+1])+Math.abs(col[J+2]-barrier[j+2])
+      if(err<errCut)continue
+      const {angle,strength}=field(barrier,x,y,w,h,r)
+      if(strength<strengthFloor&&err<(organic&&org&&org.ribbonAt(x/w,y/h)>.45?errCut:130))continue
+      const brush=tone(barrier[j],barrier[j+1],barrier[j+2],.96+rnd()*.08,chroma,abstraction,rnd)
+      ctx.sample=j
+      stroke(ctx,X-r*Math.cos(angle),Y-r*Math.sin(angle),angle,r*3.2,r*2.35,...brush,...brush,.96,.59,.19,false,rnd)
+    }
   }
   // 限制退让边缘与淡薄天空区的累积不透明度，确保山尖厚涂明显跳出淡天底色
   for(let Y=0;Y<H;Y++){
@@ -471,83 +641,287 @@ async function paintOil(src,w,h,guide=[],edgeMode='organic',pad={left:0,right:0,
       }
     }
   }
-  // 创意向外延展：沿聚类识别出的河流/公路/山脊出口，顺势以弯曲油画笔触（含沿岸余韵、主河道、高光与干笔尖）自然生长出主体之外
-  if(organic&&org&&org.featureExits?.length){
+  const extensions=[]
+  if(organic&&org&&activeExtend>0){
     const sampleCol=(x0,y0)=>{
       const cx0=Math.min(W-1,Math.max(0,Math.round(x0))),cy0=Math.min(H-1,Math.max(0,Math.round(y0)))
       const k=cy0*W+cx0
-      return cov[k]>.22?[col[k*3],col[k*3+1],col[k*3+2]]:null
+      return cov[k]>.20?[col[k*3],col[k*3+1],col[k*3+2]]:null
     }
-    for(const ex of org.featureExits){
-      const sx=Math.min(w-1,Math.max(0,Math.round(ex.u*w)))
-      const sy=Math.min(h-1,Math.max(0,Math.round(ex.v*h)))
+    const mixPaper=(c0,t,paperRGB=[244,236,220])=>[
+      c0[0]+(paperRGB[0]-c0[0])*t,
+      c0[1]+(paperRGB[1]-c0[1])*t,
+      c0[2]+(paperRGB[2]-c0[2])*t
+    ]
+    const brushExt=Math.min(1.45,Math.max(.72,brushScale))
+    // 1. 左右山脉余脉续画（mountain_ridge）：内侧 5% 采样各高度层真实颜料 + 1–2 层分形衰减山脊 + 密集小尺寸油画笔触铺坡
+    for(const m of org.mountainExits||[]){
+      const availX=m.side==='left'?padL:padR
+      if(availX<6)continue
+      const reachFrac=(activeExtend===1?.64:activeExtend===2?.80:activeExtend===3?.90:.94)*(.80+.20*m.strength)
+      const reachX=availX*reachFrac
+      if(reachX<5)continue
+      const edgeX=m.side==='left'?padL:padL+w-1
+      const overlapIn=Math.max(6,Math.round(w*.075))
+      const startX=edgeX-m.nx*overlapIn
+      const topY=padT+m.skyTop*h,botY=padT+m.baseV*h
+      const ridgeH=Math.max(12,botY-topY)
+      // 按山体纵深采样 6 层真实画作颜色，让雪线、暗岩、松林、草坡精准顺势衔接外延
+      const strata=[]
+      const fallbackLit=tone(...m.litColor,1,chroma,abstraction)
+      const fallbackShd=tone(...m.shadowColor,1,chroma,abstraction)
+      const fallbackFoot=tone(...m.footColor,1,chroma,abstraction)
+      for(let k=0;k<6;k++){
+        const sy=topY+ridgeH*(.08+.84*(k/5))
+        strata.push(sampleCol(startX,sy)||(k<2?fallbackLit:k<4?fallbackShd:fallbackFoot))
+      }
+      const sampleStratum=vf=>{
+        const f=Math.max(0,Math.min(1,vf))*5,i0=Math.min(4,f|0),ft=f-i0
+        const a=strata[i0],b=strata[i0+1]
+        return [a[0]+(b[0]-a[0])*ft,a[1]+(b[1]-a[1])*ft,a[2]+(b[2]-a[2])*ft]
+      }
+      const farTint=mixPaper(fallbackShd,.58,[220,225,232])
+      const mPhase=(rnd()-.5)*6.28,farPhase=(rnd()-.5)*6.28
+      const totalSpan=overlapIn+reachX
+      const cellStep=Math.max(3.5,unit*.024*Math.min(1.35,brushExt))
+      let maxReach=0
+      // 远层冷淡远山剪影（extend >= 2）：稳妥沿主山后肩滑落，绝不向上突刺，柔和溶入大气雾气
+      if(activeExtend>=2){
+        const farSteps=Math.max(10,Math.round(totalSpan/(cellStep*1.3)))
+        for(let s=0;s<farSteps;s++){
+          const sFrac=s/Math.max(1,farSteps-1)
+          const px=startX+m.nx*(sFrac*totalSpan*1.03)
+          const tOut=Math.max(0,(px-edgeX)*m.nx/reachX)
+          if(tOut>1)continue
+          const farLift=Math.max(0,Math.sin(tOut*Math.PI*1.6+.25))*ridgeH*.08*(1-tOut)
+          const farTop=topY+ridgeH*.04+ridgeH*.32*Math.pow(tOut,.90)-farLift*.35
+          const farBot=botY-ridgeH*.10*tOut
+          const localH=Math.max(4,farBot-farTop)
+          const rows=Math.max(2,Math.round(localH/(cellStep*1.6)))
+          const fadeIn=smoothstep(0,.22,sFrac)
+          for(let ry=0;ry<rows;ry++){
+            const vf=(ry+.5)/rows
+            const py=farTop+vf*localH
+            const wid=Math.max(3.5,cellStep*2.0),len=Math.max(6,wid*2.3)
+            const ang=Math.atan2(localH*.28,m.nx*reachX*.65)+(rnd()-.5)*.24
+            const cA=mixPaper(farTint,.30+.60*tOut,[238,236,228])
+            const rOut=tailStroke(ctx,px-m.nx*len*.25,py,ang,len,wid,cA[0],cA[1],cA[2],240,236,224,(.30-.22*tOut)*fadeIn*m.strength,.16,.52+.34*tOut,rnd,.55,false,.56)
+            if(rOut>maxReach)maxReach=rOut
+          }
+        }
+      }
+      // 主前景山脊：先接稳内侧边界斜率，再以密集、真实尺寸油画笔触铺出雪峰/岩壁/松林余脉
+      const ridgeTopAt=tOut=>{
+        const dxOut=tOut*reachX
+        const slopeMul=m.slope<0?.14:.28
+        const slopeFollow=Math.max(-.03*ridgeH,m.slope*(1-tOut)*(1-tOut)*dxOut*slopeMul)
+        const undulate=(vnoise(tOut*3.2+mPhase,m.skyTop*5,32,seed+241)-.5)*ridgeH*.16*(1-.45*tOut)+Math.max(0,Math.sin(tOut*Math.PI*2.0+mPhase))*ridgeH*.06*(1-tOut)
+        return Math.max(topY-.01*ridgeH,topY+slopeFollow+ridgeH*.68*Math.pow(tOut,.96)+undulate)
+      }
+      const ridgeBotAt=tOut=>botY-ridgeH*.18*Math.pow(tOut,1.10)+(vnoise(tOut*2.5,m.baseV*4,32,seed+251)-.5)*ridgeH*.05
+      const cols=Math.max(12,Math.round(totalSpan/cellStep))
+      for(let s=0;s<cols;s++){
+        const sFrac=s/Math.max(1,cols-1)
+        const px=startX+m.nx*(sFrac*totalSpan)+(rnd()-.5)*cellStep*.4
+        const tOut=Math.max(0,(px-edgeX)*m.nx/reachX)
+        if(tOut>1)continue
+        const fadeIn=smoothstep(0,.20,sFrac)
+        const rTop=ridgeTopAt(tOut),rBot=ridgeBotAt(tOut)
+        const localH=Math.max(4,rBot-rTop)
+        const slopeAng=Math.atan2(ridgeH*.48,m.nx*reachX)
+        const rows=Math.max(2,Math.round(localH/cellStep))
+        for(let ry=0;ry<rows;ry++){
+          const vf=(ry+.2+rnd()*.6)/rows
+          const py=rTop+vf*localH
+          const baseC=sampleStratum(vf)
+          const rockVar=(vnoise(tOut*8+vf*3,vf*7+mPhase,32,seed+263)-.5)*.34
+          const cLit=mixPaper([baseC[0]*(1+rockVar*.4),baseC[1]*(1+rockVar*.4),baseC[2]*(1+rockVar*.35)],.10+.72*Math.pow(tOut,1.05))
+          const cShd=mixPaper(vf<.42?fallbackShd:fallbackFoot,.14+.72*Math.pow(tOut,1.05))
+          const isCrest=vf<.28,isFoot=vf>.74
+          const wid=Math.max(2.6,cellStep*(isCrest?1.32:isFoot?1.60:1.50))
+          const len=Math.max(5,wid*(isCrest?2.4:isFoot?2.8:2.3))*(.85+.35*rnd())
+          const ang=(isFoot?(m.nx>0?0:Math.PI):slopeAng)+(rnd()-.5)*(isCrest?.28:.46)
+          const dryVal=Math.min(.92,.24+.58*tOut+(isCrest?.06:0))
+          const footSoft=isFoot?1-smoothstep(.74,1,vf)*.35:1
+          const alphaVal=(.78-.56*Math.pow(tOut,.92))*fadeIn*(.78+.22*m.strength)*footSoft
+          if(tOut>.45&&rnd()<tOut*.40)continue
+          const cCrestMix=isCrest?mixPaper(cLit,.22):cShd
+          const rM=tailStroke(ctx,px-Math.cos(ang)*len*.25,py-Math.sin(ang)*len*.25,ang,len,wid,
+            cLit[0],cLit[1],cLit[2],cCrestMix[0],cCrestMix[1],cCrestMix[2],
+            alphaVal,isCrest?.56*(1-.5*tOut):.38*(1-.55*tOut),dryVal,rnd,.56,isCrest,.46)
+          if(rM>maxReach)maxReach=rM
+        }
+      }
+      if(maxReach>1)extensions.push({kind:'mountain_ridge',side:m.side,reachPx:Math.round(maxReach/kScale),originUv:[Number((m.side==='left'?0:1).toFixed(4)),Number(((m.skyTop+m.baseV)/2).toFixed(4))]})
+    }
+    // 2. 蜿蜒河流与公路升级续画（river / road）：底缘河流大幅多弯道 S 摆动，左右侧水域转为柔顺水平湖面余韵
+    for(const ex of org.featureExits||[]){
+      const sx=Math.min(w-1,Math.max(0,Math.round(ex.u*w))),sy=Math.min(h-1,Math.max(0,Math.round(ex.v*h)))
       const X0=sx+padL,Y0=sy+padT
-      // 在出口内侧微收 1.5% 采样真实颜料（避免采到边界淡色）
-      const inX=X0-ex.nx*Math.max(4,unit*.018),inY=Y0-ex.ny*Math.max(4,unit*.018)
+      const inX=X0-ex.nx*Math.max(4,unit*.022),inY=Y0-ex.ny*Math.max(4,unit*.022)
       const mainC=sampleCol(inX,inY)||sampleCol(X0,Y0)
       if(!mainC)continue
-      const exitWid=Math.max(unit*.022,Math.min(unit*.11,ex.widthFrac*(ex.side==='bottom'?w:h)*.85))
+      const exitWid=Math.max(unit*.022,Math.min(unit*.105,ex.widthFrac*(ex.side==='bottom'?w:h)*.84))*Math.min(1.25,Math.max(.85,brushExt))
       const perpX=-Math.sin(ex.angle),perpY=Math.cos(ex.angle)
       const bankA=sampleCol(inX+perpX*exitWid*.9,inY+perpY*exitWid*.9)||mainC
       const bankB=sampleCol(inX-perpX*exitWid*.9,inY-perpY*exitWid*.9)||mainC
-      // 为水面/亮护栏提取一点偏亮高光色，用于河心波光或护栏提亮
-      const hiC=[Math.min(255,mainC[0]*1.16+16),Math.min(255,mainC[1]*1.16+16),Math.min(255,mainC[2]*1.18+18)]
+      const hiC=[Math.min(255,mainC[0]*1.18+18),Math.min(255,mainC[1]*1.18+18),Math.min(255,mainC[2]*1.20+20)]
       const availX=ex.nx>0?padR:ex.nx<0?padL:Math.min(padL,padR)
       const availY=ex.ny>0?padB:ex.ny<0?padT:Math.min(padT,padB)
-      const maxReach=Math.max(availX*Math.abs(ex.nx),availY*Math.abs(ex.ny))*(.84+.14*ex.strength)
-      if(maxReach<6)continue
-      // 生成程序化自然弯曲路径（河流呈 S 形蜿蜒，公路呈舒展斜弧，山脊柔和拖锋）
-      const steps=ex.kind==='river'?16:12
+      const reachCap=activeExtend>=4?.94:activeExtend===3?.90:.86
+      const distToEdge=ex.side==='bottom'?(padT+h-inY):ex.side==='left'?(inX-padL):ex.side==='right'?(padL+w-inX):(inY-padT)
+      const outBudget=Math.max(availX*Math.abs(ex.nx),availY*Math.abs(ex.ny))*reachCap*(.86+.14*ex.strength)
+      const isSideLake=ex.kind==='river'&&ex.side!=='bottom'
+      const maxReach=distToEdge+outBudget*(ex.kind==='river'&&!isSideLake?1.24:1.0)
+      if(outBudget<5)continue
+      const steps=ex.kind==='river'?(isSideLake?14:activeExtend>=4?34:activeExtend===3?26:activeExtend===2?18:12):14
       const segLen=maxReach/steps
-      const curvePhase=(rnd()-.5)*2.4,bendSign=rnd()>.5?1:-1
-      const curveAmp=ex.kind==='river'?.46:ex.kind==='road'?.08:.18
-      let px=inX,py=inY,curAng=ex.angle
+      const curvePhase=(rnd()-.5)*.9,bendSign=rnd()>.5?1:-1
+      const curveFreq=ex.kind==='river'?(activeExtend>=3?2.8:1.8):1.1
+      const curveAmp=ex.kind==='river'?(isSideLake?.16:activeExtend>=4?.82:activeExtend===3?.72:.52):ex.kind==='road'?.10:.18
+      let px=inX,py=inY,curAng=isSideLake?(ex.nx>0?0:Math.PI):ex.angle,reached=0,branchPt=null
+      if(isSideLake){
+        // 左右宽阔平湖：改用错落水平水纹余韵轻淡溶入纸底，杜绝尖锥刺状突兀延展
+        const bandH=Math.max(12,ex.widthFrac*h*.70),nRows=5
+        for(let k=0;k<nRows;k++){
+          const uk=k/(nRows-1)-.5,bell=Math.exp(-uk*uk*3.2)
+          const ry=Y0+uk*bandH,rx=X0-ex.nx*Math.max(6,w*.045)
+          const len=(outBudget+Math.abs(X0-rx))*(.50+.42*bell)*(.82+.25*rnd())
+          const wid=Math.max(4,unit*.026*(.75+.45*rnd())*brushExt)
+          const cR=mixPaper(mainC,.15+.25*(1-bell))
+          const rLake=tailStroke(ctx,rx,ry,(ex.nx>0?0:Math.PI)+(rnd()-.5)*.10,len,wid,
+            cR[0],cR[1],cR[2],hiC[0],hiC[1],hiC[2],(.55*bell)*ex.strength,.22,.42+.35*rnd(),rnd,.50,false,.50)
+          if(rLake>reached)reached=rLake
+        }
+      }else if(ex.kind==='river'){
+        // 底缘蜿蜒河流：使用长步距（len > wid）沿解析 S 弯切线重叠铺设，彻底消除短片横切毛刺
+        const outA=Math.atan2(ex.ny,ex.nx)
+        const latX=-Math.sin(outA),latY=Math.cos(outA)
+        const sign=Math.cos(ex.angle)*latX+Math.sin(ex.angle)*latY>=0?1:-1
+        const nHalfWaves=activeExtend>=4?2.6:activeExtend===3?2.1:1.4
+        const ampLat=outBudget*(activeExtend>=4?.72:activeExtend===3?.58:.32)*sign
+        const totalSteps=activeExtend>=4?16:activeExtend===3?13:activeExtend===2?9:7
+        const pts=[]
+        for(let s=0;s<=totalSteps;s++){
+          const f=s/totalSteps
+          const fwd=f*(distToEdge+outBudget*.93)
+          const tOut=clamp01((fwd-distToEdge)/Math.max(1,outBudget))
+          const sway=tOut<=0?0:ampLat*Math.sin(tOut*Math.PI*nHalfWaves)*Math.pow(tOut,.58)
+          pts.push({x:inX+ex.nx*fwd+latX*sway,y:inY+ex.ny*fwd+latY*sway,tOut})
+        }
+        for(let s=0;s<totalSteps;s++){
+          const p0=pts[s],p1=pts[s+1],tOut=p0.tOut
+          const segDx=p1.x-p0.x,segDy=p1.y-p0.y
+          const segD=Math.max(4,Math.hypot(segDx,segDy))
+          const tang=Math.atan2(segDy,segDx)
+          const curWid=exitWid*(.88-.72*Math.pow(tOut,.85))
+          const strokeLen=Math.max(curWid*1.12,segD*2.30)
+          if(activeExtend>=3&&!branchPt&&tOut>=.22&&tOut<=.46)branchPt={x:p0.x,y:p0.y,ang:tang,wid:curWid}
+          if(tOut<.52){
+            const bankW=curWid*(1.35-.45*tOut),bOff=curWid*.44*(s%2===0?1:-1),bc=s%2===0?bankA:bankB
+            const rB=tailStroke(ctx,p0.x-Math.sin(tang)*bOff,p0.y+Math.cos(tang)*bOff,tang,Math.max(bankW*1.2,segD*2.1),bankW,
+              bc[0],bc[1],bc[2],mainC[0],mainC[1],mainC[2],(.46-.36*tOut)*ex.strength,.28,.38+.34*tOut,rnd,.42,false,.46)
+            if(rB>reached)reached=rB
+          }
+          const jv=.96+.08*rnd(),cRiver=mixPaper(mainC,.16*Math.pow(tOut,1.15))
+          const rM=tailStroke(ctx,p0.x-Math.cos(tang)*segD*.35,p0.y-Math.sin(tang)*segD*.35,tang,strokeLen,Math.max(3.6,curWid),
+            cRiver[0]*jv,cRiver[1]*jv,cRiver[2]*jv,hiC[0]*jv,hiC[1]*jv,hiC[2]*jv,
+            (.90-.44*Math.pow(tOut,1.05))*(.86+.14*ex.strength),.56*(1-.45*tOut),.14+.46*tOut,rnd,.38,false,.36)
+          if(rM>reached)reached=rM
+          const hOff=(rnd()-.5)*curWid*.28
+          const rH=tailStroke(ctx,p0.x-Math.sin(tang)*hOff,p0.y+Math.cos(tang)*hOff,tang+(rnd()-.5)*.05,strokeLen*.85,Math.max(2.0,curWid*.34),
+            hiC[0],hiC[1],hiC[2],mainC[0],mainC[1],mainC[2],(.62-.34*tOut)*ex.strength,.36*(1-.5*tOut),.28+.44*tOut,rnd,.45,false,.36)
+          if(rH>reached)reached=rH
+        }
+        if(branchPt){
+          let bx=branchPt.x,by=branchPt.y,bAng=branchPt.ang-sign*.44
+          const bSteps=activeExtend>=4?6:5,bSeg=Math.max(6,outBudget*.11)
+          for(let s=0;s<bSteps;s++){
+            const t=s/Math.max(1,bSteps-1),bw=Math.max(2.4,branchPt.wid*.38*(1-.58*t))
+            const rSub=tailStroke(ctx,bx,by,bAng,Math.max(bw*1.6,bSeg*1.8),bw,
+              mainC[0],mainC[1],mainC[2],hiC[0],hiC[1],hiC[2],(.56-.40*t)*ex.strength,.28*(1-.5*t),.26+.50*t,rnd,.48,false,.40)
+            if(rSub>reached)reached=rSub
+            bAng+=sign*.10*(1-t)
+            bx+=Math.cos(bAng)*bSeg;by+=Math.sin(bAng)*bSeg
+          }
+        }
+      }else{
+      const outA=Math.atan2(ex.ny,ex.nx)
       for(let s=0;s<steps;s++){
-        const t=s/(steps-1)
-        const dAng=ex.kind==='river'
-          ?Math.sin(t*Math.PI*1.55+curvePhase)*curveAmp*(.75+.35*t)
-          :bendSign*curveAmp*(.4+.6*t)
-        // 柔和拉回外向半球，避免曲线倒卷回主画面
-        let nextAng=curAng+dAng*.35
+        const t=s/Math.max(1,steps-1)
+        const distNow=(px-inX)*ex.nx+(py-inY)*ex.ny
+        const tOut=clamp01((distNow-distToEdge)/Math.max(1,outBudget))
+        const wave=bendSign*curveAmp*(.4+.6*t)
+        let nextAng=tOut<=0?ex.angle:outA+wave
         const dotOut=Math.cos(nextAng)*ex.nx+Math.sin(nextAng)*ex.ny
-        if(dotOut<.22){
-          const outA=Math.atan2(ex.ny,ex.nx)
-          nextAng=Math.atan2(Math.sin(nextAng)*.65+Math.sin(outA)*.35,Math.cos(nextAng)*.65+Math.cos(outA)*.35)
-        }
+        if(dotOut<.30)nextAng=Math.atan2(Math.sin(nextAng)*.60+Math.sin(outA)*.40,Math.cos(nextAng)*.60+Math.cos(outA)*.40)
         curAng=nextAng
-        const curWid=exitWid*(1-.70*Math.pow(t,.85))
-        const stepDraw=segLen*(1.55+.35*rnd())
-        // 1. 起始半段带一点自然岸影余韵，让河流从主体“淌出来”而非生硬插一根线
-        if(t<.56){
-          const bankW=curWid*(1.45-.55*t)
-          const bOff=curWid*(.42+.2*rnd())*(s%2===0?1:-1)
-          const bc=s%2===0?bankA:bankB
-          const bx=px-Math.sin(curAng)*bOff,by=py+Math.cos(curAng)*bOff
-          tailStroke(ctx,bx,by,curAng+(rnd()-.5)*.14,stepDraw*1.15,bankW,
-            bc[0],bc[1],bc[2],mainC[0],mainC[1],mainC[2],
-            (.56-.42*t)*ex.strength,.38,.48+.30*t,rnd)
-        }
-        // 2. 主体河道/公路厚涂笔触（沿曲线逐段变细、渐干）
-        const jv=.94+.12*rnd()
-        tailStroke(ctx,px,py,curAng+(rnd()-.5)*.08,stepDraw*1.32,Math.max(2.4,curWid),
-          mainC[0]*jv,mainC[1]*jv,mainC[2]*jv,hiC[0]*jv,hiC[1]*jv,hiC[2]*jv,
-          (.90-.32*t)*(.82+.18*ex.strength),.62*(1-.45*t),.22+.52*t,rnd)
-        // 3. 河面亮光 / 蓝色护栏提亮与末梢干笔飞白甩锋
-        if(ex.kind==='river'||ex.kind==='road'||t>.55){
-          const hOff=(rnd()-.5)*curWid*.35
-          const hx=px-Math.sin(curAng)*hOff,hy=py+Math.cos(curAng)*hOff
-          tailStroke(ctx,hx,hy,curAng+(rnd()-.5)*.11,stepDraw*(1.15+.5*t),Math.max(1.8,curWid*.48),
-            hiC[0],hiC[1],hiC[2],mainC[0],mainC[1],mainC[2],
-            (.68-.24*t)*ex.strength,.46*(1-.50*t),.44+.40*t,rnd)
-        }
-        px+=Math.cos(curAng)*segLen
-        py+=Math.sin(curAng)*segLen
+        const curWid=exitWid*(1-.62*Math.pow(tOut,.88))
+        const stepDraw=segLen*(1.75+.25*rnd())
+        const jv=.95+.10*rnd(),cRiver=mixPaper(mainC,.16*tOut)
+        const rMain=tailStroke(ctx,px,py,curAng+(rnd()-.5)*.06,stepDraw*1.25,Math.max(3.0,curWid),
+          cRiver[0]*jv,cRiver[1]*jv,cRiver[2]*jv,hiC[0]*jv,hiC[1]*jv,hiC[2]*jv,
+          (.88-.42*tOut)*(.84+.16*ex.strength),.52*(1-.45*tOut),.20+.52*tOut,rnd,.54,false,.44)
+        if(rMain>reached)reached=rMain
+        px+=Math.cos(curAng)*segLen;py+=Math.sin(curAng)*segLen
       }
+      }
+      if(reached>1)extensions.push({kind:ex.kind==='road'?'road':'river',side:ex.side,reachPx:Math.round(reached/kScale),originUv:[Number(ex.u.toFixed(4)),Number(ex.v.toFixed(4))]})
+    }
+    // 3. 云海与霞光漫逸（cloud_drift，extend >= 2，仅沿实画左右云带横向柔和漫逸，无矩形硬边）
+    for(const cl of org.cloudExits||[]){
+      const avail=cl.side==='left'?padL:padR
+      if(avail<6)continue
+      const edgeX=cl.side==='left'?padL:padL+w-1
+      const inX=edgeX-cl.nx*Math.max(6,Math.round(w*.055))
+      const inY=padT+Math.min(h-1,Math.max(0,Math.round(cl.v*h)))
+      const cBase=mixPaper(tone(...cl.color,1.02,chroma,abstraction),.38,[246,240,229])
+      const reach=avail*(activeExtend>=4?.84:activeExtend===3?.72:.60)*(.78+.22*cl.strength)+Math.abs(edgeX-inX)
+      const bandWid=Math.max(10,cl.widthFrac*h*.52)
+      const nWisps=activeExtend>=3?9:6
+      let maxReach=0
+      for(let k=0;k<nWisps;k++){
+        const uK=nWisps>1?k/(nWisps-1)-.5:0
+        const bell=Math.exp(-uK*uK*4.5)
+        const wy=inY+uK*bandWid,wx=inX-cl.nx*(rnd()*unit*.025)
+        const baseAng=(cl.nx>0?0:Math.PI)+(rnd()-.5)*.16
+        const len=reach*(.45+.52*bell)*(.80+.28*rnd()),wid=Math.max(3,unit*.032*(.6+.5*rnd())*brushExt)
+        const rC=tailStroke(ctx,wx,wy,baseAng,len,wid,cBase[0],cBase[1],cBase[2],246,240,229,(.32*bell)*cl.strength,.14,.58+.26*rnd(),rnd,.52,false,.56)
+        if(rC>maxReach)maxReach=rC
+      }
+      if(maxReach>1)extensions.push({kind:'cloud_drift',side:cl.side,reachPx:Math.round(maxReach/kScale),originUv:[Number(cl.u.toFixed(4)),Number(cl.v.toFixed(4))]})
+    }
+    // 4. 前景树冠/草滩散笔（foliage_wash，extend >= 2）
+    for(const fo of org.foliageExits||[]){
+      const avail=fo.side==='left'?padL:fo.side==='right'?padR:padB
+      if(avail<6)continue
+      const sx=Math.min(w-1,Math.max(0,Math.round(fo.u*w))),sy=Math.min(h-1,Math.max(0,Math.round(fo.v*h)))
+      const inX=sx+padL-fo.nx*Math.max(4,unit*.025),inY=sy+padT-fo.ny*Math.max(4,unit*.025)
+      const fBase=sampleCol(inX,inY)||tone(...fo.color,1,chroma,abstraction)
+      const fPaper=mixPaper(fBase,.32)
+      const span=Math.max(8,fo.widthFrac*(fo.side==='bottom'?w:h)*.82)
+      const reach=avail*(activeExtend>=4?.82:activeExtend===3?.72:.58)
+      const nDabs=activeExtend>=3?20:12
+      let maxReach=0
+      for(let k=0;k<nDabs;k++){
+        const along=(rnd()-.5)*span,dist=Math.pow(rnd(),1.4)*reach*.56
+        const ox=fo.side==='bottom'?along:fo.nx*dist,oy=fo.side==='bottom'?fo.ny*dist:along
+        const ang=fo.angle+(rnd()-.5)*.85
+        const len=Math.max(4,unit*.032*(.5+.7*rnd())*(1-.35*(dist/Math.max(1,reach))))
+        const wid=Math.max(2,unit*.014*(.65+.65*rnd())*brushExt)
+        const j=.90+.20*rnd()
+        const rF=tailStroke(ctx,inX+ox,inY+oy,ang,len,wid,fBase[0]*j,fBase[1]*j,fBase[2]*j,fPaper[0],fPaper[1],fPaper[2],
+          (.68-.34*(dist/Math.max(1,reach)))*fo.strength,.40,.46+.36*rnd(),rnd,.76,false,.44)
+        if(rF>maxReach)maxReach=rF
+      }
+      if(maxReach>1)extensions.push({kind:'foliage_wash',side:fo.side,reachPx:Math.round(maxReach/kScale),originUv:[Number(fo.u.toFixed(4)),Number(fo.v.toFixed(4))]})
     }
   }
-  return {col,cov,hgt,seed,W,H,pad:{left:padL,right:padR,top:padT,bottom:padB}}
+  return {col,cov,hgt,seed,W,H,pad:{left:padL,right:padR,top:padT,bottom:padB},extensions}
 }
-async function multiplyLayer(cov,hgt,paint,w,h,organic=true){
+async function multiplyLayer(cov,hgt,paint,w,h,organic=true,impasto=60){
+  const reliefGain=.45+1.20*(impasto/100)
+  const shMin=Math.max(.56,1-.30*reliefGain),shMax=Math.min(1.44,1+.28*reliefGain)
   const sm=new Float32Array(w*h)
   for(let y=0;y<h;y++){
     for(let x=0;x<w;x++){
@@ -573,8 +947,10 @@ async function multiplyLayer(cov,hgt,paint,w,h,organic=true){
     if(c<.003){mul[3*i]=mul[3*i+1]=mul[3*i+2]=255;continue}
     const x=i%w,y=(i-x)/w
     const gx=sm[x<w-1?i+1:i]-sm[x>0?i-1:i],gy=sm[y<h-1?i+w:i]-sm[y>0?i-w:i]
-    let sh=1+1.25*(gx+gy)*.71
-    sh=(sh<.7?.7:sh>1.28?1.28:sh)*(1-Math.max(0,c-rimB[i]/255)*.55)
+    const lum=(paint[3*i]*.2126+paint[3*i+1]*.7152+paint[3*i+2]*.0722)/255
+    const shMinLocal=shMin+(.87-shMin)*smoothstep(.65,.96,lum)
+    let sh=1+1.25*reliefGain*(gx+gy)*.71
+    sh=(sh<shMinLocal?shMinLocal:sh>shMax?shMax:sh)*(1-Math.max(0,c-rimB[i]/255)*.55)
     for(let ch=0;ch<3;ch++){
       const v=255*(1-c)+c*paint[3*i+ch]*sh
       mul[3*i+ch]=v<0?0:v>255?255:v
@@ -771,31 +1147,35 @@ export async function renderArt(images,o,dir,stem,temp,signal,proof=false){
       // autoOrient 在 extract 之前执行，且不改变取景区的 ICC 转换链。
       paintSrc=paintSrc.autoOrient().extract(crop)
     }else paintSrc=paintSrc.autoOrient()
-    // Interactive proofs use the same brushes on a smaller working grid. The
-    // placement, the full export grid and its content-derived seed stay independent.
-    const k=proof?Math.min(1,192/Math.max(w,h)):1
+    // Interactive proofs use the same brushes on a 256px max-edge working grid.
+    const recipe=resolveArtRecipe(o)
+    const k=proof?Math.min(1,256/Math.max(w,h)):1
     const pw=Math.max(1,Math.round(w*k)),ph=Math.max(1,Math.round(h*k))
     const src=await paintSrc.resize(pw,ph,{fit:'fill'}).removeAlpha().toColourspace('srgb').raw({depth:'uchar'}).toBuffer()
     const edgeMode=o.artEdge==='vignette'?'vignette':'organic'
     const gapT=painting.y-(l.photo.y+l.photo.height),gapL=painting.x
     const gapR=l.layout==='side-by-side'?l.text.x-(painting.x+painting.width):l.width-(painting.x+painting.width)
     const gapB=l.layout==='stacked'?l.text.y-(painting.y+painting.height):l.height-(painting.y+painting.height)
-    const maxPadX=Math.max(6,Math.round(w*.135)),maxPadY=Math.max(6,Math.round(h*.12))
-    const bleedPad=edgeMode==='organic'?{
-      left:Math.max(0,Math.min(maxPadX,Math.floor(gapL*.54))),
-      right:Math.max(0,Math.min(maxPadX,Math.floor(gapR*.54))),
-      top:Math.max(0,Math.min(maxPadY,Math.floor(gapT*.52))),
-      bottom:Math.max(0,Math.min(maxPadY,Math.floor(gapB*.54)))
+    const padCfg=[
+      [0,0,0],[.08,.08,.45],[.16,.14,.65],[.24,.20,.78],[.32,.26,.86]
+    ][recipe.extend]
+    const [fx,fy,safeCap]=padCfg
+    const maxPadX=fx>0?Math.max(6,Math.round(w*fx)):0,maxPadY=fy>0?Math.max(6,Math.round(h*fy)):0
+    const bleedPad=edgeMode==='organic'&&recipe.extend>0?{
+      left:Math.max(0,Math.min(maxPadX,Math.floor(gapL*safeCap))),
+      right:Math.max(0,Math.min(maxPadX,Math.floor(gapR*safeCap))),
+      top:Math.max(0,Math.min(maxPadY,Math.floor(gapT*Math.min(safeCap,.84)))),
+      bottom:Math.max(0,Math.min(maxPadY,Math.floor(gapB*safeCap)))
     }:{left:0,right:0,top:0,bottom:0}
     signal?.throwIfAborted()
     const inset=Object.fromEntries(Object.entries(bleedPad).map(([name,value])=>[name,Math.round(value*k)]))
-    const {col,cov,hgt,seed,W,H}=await paintOil(src,pw,ph,o.artGuide,edgeMode,inset,signal)
+    const {col,cov,hgt,seed,W,H,extensions}=await paintOil(src,pw,ph,o.artGuide,edgeMode,inset,signal,recipe,k)
     const pad=bleedPad
     signal?.throwIfAborted()
     let paint=Buffer.alloc(W*H*3)
     for(let i=0;i<paint.length;i++)paint[i]=col[i]<0?0:col[i]>255?255:Math.round(col[i])
     paint=await toWorking(paint,{width:W,height:H,channels:3})
-    let mul=await multiplyLayer(cov,hgt,paint,W,H,edgeMode==='organic')
+    let mul=await multiplyLayer(cov,hgt,paint,W,H,edgeMode==='organic',recipe.impasto)
     // 纸底：低频色斑放大成底色，再叠细颗粒
     signal?.throwIfAborted()
     const outW=w+pad.left+pad.right,outH=h+pad.top+pad.bottom
@@ -848,7 +1228,7 @@ export async function renderArt(images,o,dir,stem,temp,signal,proof=false){
     return {path:output,width:l.width,height:l.height,photoScale:l.scale,scaleApplied:l.scale,photoRects:[l.photo],cardRect:null,
       style:'art',quality,overlayMode:'canvas',labels:[info.title,info.location,info.date,info.notes].filter(Boolean),
       logoRect:null,sequenceFrames:[],warnings,bytes:(await fs.stat(output)).size,elapsedMs:Math.round(performance.now()-start),
-      art:{impl:ART_IMPL,edge:edgeMode,bleed:pad,title:info.title,location:info.location,date:info.date,notes:info.notes,palette:info.palette,
+      art:{impl:ART_IMPL,style:recipe.style,extend:recipe.extend,recipe,extensions,edge:edgeMode,bleed:pad,title:info.title,location:info.location,date:info.date,notes:info.notes,palette:info.palette,
         layout:l.layout,painting,slot,seed,guide:o.artGuide,typesetting,text:l.text,workSize:[pw,ph],subject:crop}}
   }finally{await fs.rm(work,{force:true,recursive:true,maxRetries:5,retryDelay:120})}
 }

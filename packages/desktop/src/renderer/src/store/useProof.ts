@@ -31,7 +31,7 @@ export function useProof(){
         if(live&&result.requestId===usePreviewStore.getState().requestId)
           preview({loading:false,previewUrl:result.url,previewMeta:result,livePalette:result.art?.palette})
       }).catch(fail)
-    },300)
+    },180)
     return ()=>{live=false;clearTimeout(timer)}
   },[jobs,options,photos,output,editorialMap,activeJobId,caps,profile,viewMode,spreadStep,letterbox])
 }

@@ -1,7 +1,7 @@
-// 内容感知自由轮廓引擎（art-4.1）：
+// 内容感知自由轮廓引擎（art-5.0）：
 // 1. 高内容留存的自由有机主体（~85–90% 画面完整饱满，拒绝向内过度挖空，同时彻底消除椭圆/圆角框）；
 // 2. 独立水平走向的宽阔淡薄天空底色（严禁贴着山脊描蓝边），让高耸山尖干干净净破出淡天；
-// 3. 识别触及外缘的蜿蜒河流、公路、水带与山脊出口簇（featureExits），驱动程序化弯曲笔触向主画面外自然延展。
+// 3. 识别左右山脉余脉（mountainExits）、蜿蜒河流/公路（featureExits）、云带（cloudExits）与前景草树（foliageExits），支持 0–4 档大幅自然延展。
 import sharp from 'sharp'
 
 const LINEAR = Array.from({length: 256}, (_, n) => n <= 10 ? n / 3294.6 : ((n / 255 + 0.055) / 1.055) ** 2.4)
@@ -100,7 +100,7 @@ function quantile(arr, q) {
  * 输入：原图取景区 RGB 原始缓冲 src(w×h)、可选 guide 提示、确定性 seed。
  * 输出：低分辨率控制网格(gw×gh)、双线性采样器与聚合后的特征延展出口 featureExits。
  */
-export async function buildOrganicField(src, w, h, guide = [], seed = 1) {
+export async function buildOrganicField(src, w, h, guide = [], seed = 1, extend = 2) {
   const maxGrid = 240
   const scale = Math.min(1, maxGrid / Math.max(w, h))
   const gw = Math.max(24, Math.round(w * scale))
@@ -469,12 +469,15 @@ export async function buildOrganicField(src, w, h, guide = [], seed = 1) {
 
   // ---- 步骤 4：8 邻域测地线特征流追踪（识别触及外缘的蜿蜒河流、蓝色护栏公路、水带）----
   const ribbon = new Float32Array(N)
+  const ribSeedR = extend >= 3 ? 0.90 : 0.86
+  const ribSeedSal = extend >= 3 ? 0.30 : 0.36
+  const ribSeedBg = extend >= 3 ? 0.060 : 0.072
   for (let y = 0; y < gh; y++) {
     for (let x = safeMargin; x < gw - safeMargin; x++) {
       const i = y * gw + x
       if (isSky[i]) continue
-      if (rMap[i] < 0.86 && sal[i] > 0.36 && bgDistArr[i] > 0.072) {
-        ribbon[i] = smoothstep(0.34, 0.72, sal[i])
+      if (rMap[i] < ribSeedR && sal[i] > ribSeedSal && bgDistArr[i] > ribSeedBg) {
+        ribbon[i] = smoothstep(ribSeedSal - 0.02, 0.72, sal[i])
       }
     }
   }
@@ -487,8 +490,8 @@ export async function buildOrganicField(src, w, h, guide = [], seed = 1) {
     const inv = 1 / stepLen
     const align = Math.abs(dx * inv * Math.cos(ang[q]) + dy * inv * Math.sin(ang[q]))
     const flowBonus = coh[q] > 0.28 ? 0.44 + 0.56 * (1 - align) : 1.0
-    const bgPenalty = Math.max(0, 0.29 - sal[q]) * 0.72 + Math.max(0, 0.072 - bgDistArr[q]) * 2.5
-    const decay = 0.0030 * stepLen + dc * 1.26 * flowBonus + bgPenalty * stepLen
+    const bgPenalty = Math.max(0, (extend >= 3 ? 0.24 : 0.29) - sal[q]) * 0.72 + Math.max(0, ribSeedBg - bgDistArr[q]) * 2.5
+    const decay = (extend >= 3 ? 0.0025 : 0.0030) * stepLen + dc * 1.26 * flowBonus + bgPenalty * stepLen
     const cand = rp - decay
     if (cand > ribbon[q]) ribbon[q] = cand
   }
@@ -611,10 +614,14 @@ export async function buildOrganicField(src, w, h, guide = [], seed = 1) {
     if (isSky[i]) skyWashGrid[i] = clamp01(skyWashGrid[i] * 0.45 + skyWashSmooth[i] * 0.55)
   }
 
-  // ---- 步骤 6：提取并聚类“画幅外创意弯曲延展出口” featureExits（河流/公路/水带）----
-  // 相比细碎零散毛刺，先沿四边找出真正冲出边界的连续河口/路口簇，再生成优雅的蜿蜒延展曲线！
+  // ---- 步骤 6：提取并聚类“画幅外延展特征出口”（featureExits / mountainExits / cloudExits / foliageExits）----
+  const edgeScan = Math.max(2, safeMargin)
+  const ribMin = extend >= 3 ? 0.36 : 0.48
+  const presMin = extend >= 3 ? 0.38 : 0.48
+  const bgMin = extend >= 3 ? 0.068 : 0.095
   const rawExits = []
   const scanExit = (x, y, nx, ny, side) => {
+    if (extend <= 0) return
     const i = y * gw + x
     const v = y / gh
     if (isSky[i]) return
@@ -622,10 +629,10 @@ export async function buildOrganicField(src, w, h, guide = [], seed = 1) {
     const pres = presenceGrid[i]
     // 仅在下半区前景或显式水体/焦点区提取延展河口与路口，避免半山腰岩壁乱生杂须
     if (side !== 'bottom' && v < 0.54 && !gWater[i] && !gFocus[i]) return
-    if (rib < 0.48 || pres < 0.48 || bgDistArr[i] < 0.095) return
+    if (rib < ribMin || pres < presMin || bgDistArr[i] < bgMin) return
     if (side === 'top' && effectiveSkyConf < 0.25) return
-    const isWaterLike = gWater[i] === 1 || (Bs[i] < 0.010 && bgDistArr[i] > 0.12)
-    if (!isWaterLike && coh[i] < 0.38) return
+    const isWaterLike = gWater[i] === 1 || ((Bs[i] < 0.012 || As[i] < -0.028) && bgDistArr[i] > (extend >= 3 ? 0.072 : 0.115))
+    if (!isWaterLike && coh[i] < (extend >= 3 ? 0.34 : 0.38)) return
     let a = ang[i]
     let dx = Math.cos(a), dy = Math.sin(a)
     let dot = dx * nx + dy * ny
@@ -638,20 +645,20 @@ export async function buildOrganicField(src, w, h, guide = [], seed = 1) {
     rawExits.push({
       side, x, y, u: (x + 0.5) / gw, v: (y + 0.5) / gh, nx, ny,
       angle: a, strength: rib, coherence: coh[i],
-      kind: isWaterLike ? 'river' : (coh[i] > 0.48 ? 'road' : 'ridge')
+      kind: isWaterLike ? 'river' : (coh[i] > 0.46 ? 'road' : 'ridge')
     })
   }
-  const edgeScan = Math.max(2, safeMargin)
-  for (let x = edgeScan; x < gw - edgeScan; x++) {
-    scanExit(x, gh - 1 - edgeScan, 0, 1, 'bottom')
-  }
-  for (let y = edgeScan; y < gh - edgeScan; y++) {
-    // 避开正左中点极窄单测区域，除非确有高显著水路/公路
-    scanExit(edgeScan, y, -1, 0, 'left')
-    scanExit(gw - 1 - edgeScan, y, 1, 0, 'right')
+  if (extend > 0) {
+    for (let x = edgeScan; x < gw - edgeScan; x++) {
+      scanExit(x, gh - 1 - edgeScan, 0, 1, 'bottom')
+    }
+    for (let y = edgeScan; y < gh - edgeScan; y++) {
+      scanExit(edgeScan, y, -1, 0, 'left')
+      scanExit(gw - 1 - edgeScan, y, 1, 0, 'right')
+    }
   }
 
-  // 把相邻连续出口像素聚合成干净独立的延展河口/路口（每侧最多 2–3 条，避免满边乱炸）
+  // 把相邻连续出口像素聚合成干净独立的延展河口/路口
   const featureExits = []
   const bySide = {bottom: [], left: [], right: []}
   for (const e of rawExits) bySide[e.side].push(e)
@@ -669,7 +676,6 @@ export async function buildOrganicField(src, w, h, guide = [], seed = 1) {
     clusters.push(cur)
     const spanAxis = side === 'bottom' ? gw : gh
     for (const cl of clusters) {
-      // 太窄的 1px 噪点跳过，太宽（>48% 整边宽）的整片草滩不是河口而是大块背景，也跳过
       if (cl.length < 3 || cl.length > spanAxis * 0.44) continue
       const best = cl.reduce((a, b) => b.strength > a.strength ? b : a)
       let sx = 0, sy = 0, sw = 0, scos = 0, ssin = 0, scoh = 0, waterVotes = 0
@@ -686,21 +692,258 @@ export async function buildOrganicField(src, w, h, guide = [], seed = 1) {
         nx: best.nx, ny: best.ny,
         angle: Math.atan2(ssin, scos),
         widthFrac: Math.min(0.14, Math.max(0.028, cl.length / spanAxis)),
-        strength: clamp01((best.strength - 0.35) * 1.45),
+        strength: clamp01((best.strength - (ribMin - 0.10)) * 1.45),
         coherence: scoh / sw,
         kind: waterVotes >= cl.length * 0.45 ? 'river' : best.kind
       })
     }
   }
-  // 仅保留最具代表性的 3 条河道/公路/水带向外弯曲延展（避免无关侧坡乱伸），同时按空间间距去重
+  const maxFeatureExits = extend >= 4 ? 5 : extend === 3 ? 4 : extend === 2 ? 3 : 2
+  const minFeatureSep = extend >= 3 ? 0.12 : 0.16
   featureExits.sort((a, b) => (b.strength * (b.kind === 'river' ? 1.45 : b.kind === 'road' ? 1.15 : 0.7)) -
     (a.strength * (a.kind === 'river' ? 1.45 : a.kind === 'road' ? 1.15 : 0.7)))
   const selectedExits = []
   for (const ex of featureExits) {
-    if (selectedExits.length >= 3) break
-    if (ex.kind === 'ridge' && ex.strength < 0.75) continue
-    if (selectedExits.some(o => Math.hypot(o.u - ex.u, o.v - ex.v) < 0.16)) continue
+    if (selectedExits.length >= maxFeatureExits) break
+    if (ex.kind === 'ridge' && ex.strength < (extend >= 3 ? 0.58 : 0.75)) continue
+    if (selectedExits.some(o => Math.hypot(o.u - ex.u, o.v - ex.v) < minFeatureSep)) continue
     selectedExits.push(ex)
+  }
+
+  // ---- 左右山脉余脉检测（mountainExits）----
+  const mountainExits = []
+  if (extend >= 1 && topSmooth && skyConfidence > 0.12) {
+    const stripW = Math.max(4, Math.round(gw * 0.065))
+    for (const side of ['left', 'right']) {
+      const x0 = side === 'left' ? edgeScan : Math.max(edgeScan, gw - 1 - edgeScan - stripW)
+      const x1 = side === 'left' ? Math.min(gw - 1 - edgeScan, edgeScan + stripW) : gw - 1 - edgeScan
+      if (x1 <= x0) continue
+      const skyArr = []
+      for (let x = x0; x <= x1; x++) skyArr.push(skyline[x])
+      const skyTop = quantile(skyArr, 0.5)
+      if (skyTop < 0.095 || skyTop > 0.80) continue
+      const yTop = Math.max(safeTop + 1, Math.round(skyTop * gh))
+      const yScanStart = yTop + Math.max(4, Math.round(gh * 0.10))
+      let yBase = Math.min(gh - 1 - edgeScan, Math.round(gh * 0.78))
+      let waterStreak = 0, flatStreak = 0
+      for (let y = yScanStart; y < gh - edgeScan; y++) {
+        let rowB = 0, rowL = 0, rowTex = 0, rowGrad = 0, rowWater = 0, cnt = 0
+        for (let x = x0; x <= x1; x++) {
+          const i = y * gw + x
+          rowB += Bs[i]; rowL += Ls[i]; rowTex += tex[i]; rowGrad += grad[i]; rowWater += gWater[i]; cnt++
+        }
+        rowB /= cnt; rowL /= cnt; rowTex /= cnt; rowGrad /= cnt
+        const isCalmWater = (rowB < -0.020 && rowL > 0.25 && rowL < 0.72 && rowTex < 0.015 && rowGrad < 0.036) ||
+          (rowB < 0.008 && rowL < 0.60 && rowTex < 0.011 && rowGrad < 0.026) || (rowWater / cnt > 0.65)
+        const isFlatValley = (y / gh > 0.46) && (rowTex < 0.013 && rowGrad < 0.030)
+        if (isCalmWater) {
+          waterStreak++
+          if (waterStreak >= 4) { yBase = y - 3; break }
+        } else waterStreak = 0
+        if (isFlatValley) {
+          flatStreak++
+          if (flatStreak >= 6) { yBase = y - 4; break }
+        } else flatStreak = 0
+      }
+      const baseV = yBase / gh
+      const terrainHeight = baseV - skyTop
+      if (terrainHeight < 0.10) continue
+
+      const lumPts = [], pxList = []
+      let sumGrad = 0, maxGrad = 0, sumTex = 0
+      for (let y = yTop; y <= yBase; y++) {
+        for (let x = x0; x <= x1; x++) {
+          const i = y * gw + x
+          lumPts.push(Ls[i])
+          pxList.push({lum: Ls[i], y, r: small[i * 3], g: small[i * 3 + 1], b: small[i * 3 + 2]})
+          sumGrad += grad[i]; sumTex += tex[i]
+          if (grad[i] > maxGrad) maxGrad = grad[i]
+        }
+      }
+      if (!pxList.length) continue
+      const meanGrad = sumGrad / pxList.length, meanTex = sumTex / pxList.length
+      const lumSpan = quantile(lumPts, 0.90) - quantile(lumPts, 0.10)
+      const outerX = side === 'left' ? x0 : x1
+      const innerX = side === 'left' ? x1 : x0
+      const dxNorm = Math.max(0.02, Math.abs(innerX - outerX) / gw)
+      const slopeOut = (skyline[outerX] - skyline[innerX]) / dxNorm
+      const hasRelief = meanGrad > 0.016 || maxGrad > 0.060 || meanTex > 0.012 || lumSpan > 0.055 || Math.abs(slopeOut) > 0.12
+      if (!hasRelief) continue
+
+      pxList.sort((a, b) => a.lum - b.lum)
+      const avgRgb = slice => {
+        if (!slice.length) return [128, 128, 128]
+        let r = 0, g = 0, b = 0
+        for (const p of slice) { r += p.r; g += p.g; b += p.b }
+        return [Math.round(r / slice.length), Math.round(g / slice.length), Math.round(b / slice.length)]
+      }
+      const litColor = avgRgb(pxList.slice(Math.floor(pxList.length * 0.68), Math.max(1, Math.floor(pxList.length * 0.94))))
+      const shadowColor = avgRgb(pxList.slice(Math.floor(pxList.length * 0.10), Math.max(1, Math.floor(pxList.length * 0.36))))
+      const footRows = pxList.filter(p => p.y >= yTop + Math.round((yBase - yTop) * 0.72))
+      const footColor = avgRgb(footRows.length ? footRows : pxList.slice(Math.floor(pxList.length * 0.35), Math.floor(pxList.length * 0.65)))
+      const strength = clamp01(0.42 + terrainHeight * 1.1 + lumSpan * 0.8 + Math.min(0.25, meanGrad * 3.0))
+
+      mountainExits.push({
+        side, nx: side === 'left' ? -1 : 1, ny: 0,
+        skyTop, baseV,
+        slope: Math.max(-1.2, Math.min(1.2, slopeOut)),
+        strength, litColor, shadowColor, footColor
+      })
+    }
+  }
+
+  // ---- 若检测到左右山脉余脉，则在山体通道内将边界内侧的 presenceGrid 衔接至画框边缘，消除内部白带断层 ----
+  if (extend >= 1 && mountainExits.length) {
+    const bridgeSpan = Math.round(gw * 0.16)
+    for (const m of mountainExits) {
+      for (let y = 0; y < gh; y++) {
+        const v = y / gh
+        if (v < m.skyTop - 0.03 || v > m.baseV + 0.06) continue
+        const vFade = smoothstep(m.skyTop - 0.03, m.skyTop + 0.03, v) * (1 - smoothstep(m.baseV - 0.02, m.baseV + 0.06, v))
+        if (vFade <= 0.01) continue
+        for (let dx = 0; dx < bridgeSpan; dx++) {
+          const x = m.side === 'left' ? dx : gw - 1 - dx
+          const tEdge = 1 - smoothstep(0, bridgeSpan, dx)
+          const i = y * gw + x
+          const target = Math.max(presenceGrid[i], vFade * (0.78 + 0.16 * tEdge))
+          presenceGrid[i] = presenceGrid[i] + (target - presenceGrid[i]) * tEdge
+          protrudeGrid[i] = Math.max(protrudeGrid[i], vFade * tEdge * 0.85)
+        }
+      }
+    }
+  }
+
+  // ---- 云海与霞光出口（cloudExits，extend >= 2，严禁在空白退让天顶悬浮起笔）----
+  const cloudExits = []
+  if (extend >= 2) {
+    const rawClouds = []
+    const scanCloud = (x, y, nx, ny, side) => {
+      const i = y * gw + x, v = y / gh
+      if (presenceGrid[i] < 0.36) return
+      if (!isSky[i] && !(v < 0.34 && skyDrama >= 0.38)) return
+      const cloudSig = clamp01(Math.max(0, As[i] * 2.4 + Bs[i] * 1.5) + grad[i] * 1.9 + (Ls[i] > 0.70 && tex[i] < 0.028 ? 0.34 : 0))
+      if (skyDrama < 0.38 && cloudSig < 0.42) return
+      if (cloudSig < 0.28) return
+      rawClouds.push({
+        side, x, y, u: (x + 0.5) / gw, v: (y + 0.5) / gh, nx, ny,
+        sig: cloudSig, r: small[i * 3], g: small[i * 3 + 1], b: small[i * 3 + 2]
+      })
+    }
+    const maxCloudY = Math.round(gh * 0.45)
+    for (let y = edgeScan; y < maxCloudY; y++) {
+      // 向内采样至 8% 处确认实画云体，避免外缘退让导致漏检或悬空
+      const lx = Math.min(gw - 1, Math.round(gw * 0.08))
+      const rx = Math.max(0, Math.round(gw * 0.92))
+      scanCloud(lx, y, -1, 0, 'left')
+      scanCloud(rx, y, 1, 0, 'right')
+    }
+    const cBySide = {top: [], left: [], right: []}
+    for (const c of rawClouds) cBySide[c.side].push(c)
+    const cloudCand = []
+    for (const side of ['left', 'right', 'top']) {
+      const list = cBySide[side]
+      if (!list.length) continue
+      const clusters = []
+      let cur = [list[0]]
+      for (let k = 1; k < list.length; k++) {
+        const prev = cur[cur.length - 1], next = list[k]
+        const dist = side === 'top' ? Math.abs(next.x - prev.x) : Math.abs(next.y - prev.y)
+        if (dist <= 5) cur.push(next)
+        else { clusters.push(cur); cur = [next] }
+      }
+      clusters.push(cur)
+      const spanAxis = side === 'top' ? gw : gh
+      for (const cl of clusters) {
+        if (cl.length < 4 || cl.length > spanAxis * 0.52) continue
+        let sx = 0, sy = 0, sw = 0, sr = 0, sg = 0, sb = 0, peak = 0
+        for (const p of cl) {
+          sx += p.u * p.sig; sy += p.v * p.sig; sr += p.r * p.sig; sg += p.g * p.sig; sb += p.b * p.sig; sw += p.sig
+          if (p.sig > peak) peak = p.sig
+        }
+        const first = cl[0]
+        cloudCand.push({
+          side, u: sx / sw, v: sy / sw, nx: first.nx, ny: first.ny,
+          angle: Math.atan2(first.ny, first.nx),
+          widthFrac: Math.min(0.24, Math.max(0.05, cl.length / spanAxis)),
+          strength: clamp01(peak * 0.85 + (skyDrama >= 0.38 ? 0.18 : 0)),
+          color: [Math.round(sr / sw), Math.round(sg / sw), Math.round(sb / sw)]
+        })
+      }
+    }
+    cloudCand.sort((a, b) => (b.strength * (b.side === 'top' ? 0.72 : 1.0)) - (a.strength * (a.side === 'top' ? 0.72 : 1.0)))
+    const maxClouds = extend >= 3 ? 3 : 2
+    for (const c of cloudCand) {
+      if (cloudExits.length >= maxClouds) break
+      if (cloudExits.some(o => Math.hypot(o.u - c.u, o.v - c.v) < 0.22)) continue
+      cloudExits.push(c)
+    }
+  }
+
+  // ---- 前景树冠/草滩散笔出口（foliageExits，extend >= 2）----
+  const foliageExits = []
+  if (extend >= 2) {
+    const rawFol = []
+    const scanFol = (x, y, nx, ny, side) => {
+      const i = y * gw + x, v = y / gh
+      if (isSky[i] || presenceGrid[i] < 0.44) return
+      const isWater = gWater[i] === 1 || (Bs[i] < -0.015 && tex[i] < 0.025)
+      if (isWater) return
+      const folSig = clamp01((gTrees[i] ? 0.45 : 0) + tex[i] * 14 + grad[i] * 3.5)
+      if (folSig < 0.36) return
+      const u = (x + 0.5) / gw, vv = (y + 0.5) / gh
+      if (selectedExits.some(ex => Math.hypot(ex.u - u, ex.v - vv) < 0.14)) return
+      rawFol.push({
+        side, x, y, u, v: vv, nx, ny,
+        angle: Math.atan2(ny, nx),
+        sig: folSig, r: small[i * 3], g: small[i * 3 + 1], b: small[i * 3 + 2]
+      })
+    }
+    for (let x = edgeScan; x < gw - edgeScan; x++) scanFol(x, gh - 1 - edgeScan, 0, 1, 'bottom')
+    const folMinY = Math.round(gh * 0.56), folMaxY = Math.round(gh * 0.94)
+    for (let y = folMinY; y < folMaxY; y++) {
+      scanFol(edgeScan, y, -1, 0, 'left')
+      scanFol(gw - 1 - edgeScan, y, 1, 0, 'right')
+    }
+    const fBySide = {bottom: [], left: [], right: []}
+    for (const f of rawFol) fBySide[f.side].push(f)
+    const folCand = []
+    for (const side of ['bottom', 'left', 'right']) {
+      const list = fBySide[side]
+      if (!list.length) continue
+      const clusters = []
+      let cur = [list[0]]
+      for (let k = 1; k < list.length; k++) {
+        const prev = cur[cur.length - 1], next = list[k]
+        const dist = side === 'bottom' ? Math.abs(next.x - prev.x) : Math.abs(next.y - prev.y)
+        if (dist <= 4) cur.push(next)
+        else { clusters.push(cur); cur = [next] }
+      }
+      clusters.push(cur)
+      const spanAxis = side === 'bottom' ? gw : gh
+      for (const cl of clusters) {
+        if (cl.length < 3 || cl.length > spanAxis * 0.42) continue
+        let sx = 0, sy = 0, sw = 0, sr = 0, sg = 0, sb = 0, peak = 0
+        for (const p of cl) {
+          sx += p.u * p.sig; sy += p.v * p.sig; sr += p.r * p.sig; sg += p.g * p.sig; sb += p.b * p.sig; sw += p.sig
+          if (p.sig > peak) peak = p.sig
+        }
+        const first = cl[0]
+        folCand.push({
+          side, u: sx / sw, v: sy / sw, nx: first.nx, ny: first.ny,
+          angle: Math.atan2(first.ny, first.nx),
+          widthFrac: Math.min(0.18, Math.max(0.04, cl.length / spanAxis)),
+          strength: clamp01(peak),
+          color: [Math.round(sr / sw), Math.round(sg / sw), Math.round(sb / sw)]
+        })
+      }
+    }
+    folCand.sort((a, b) => b.strength - a.strength)
+    const maxFol = extend >= 3 ? 3 : 2
+    for (const f of folCand) {
+      if (foliageExits.length >= maxFol) break
+      if (foliageExits.some(o => Math.hypot(o.u - f.u, o.v - f.v) < 0.18)) continue
+      foliageExits.push(f)
+    }
   }
 
   const sampleGrid = (grid, u, v) => {
@@ -716,7 +959,7 @@ export async function buildOrganicField(src, w, h, guide = [], seed = 1) {
   return {
     gw, gh,
     presenceGrid, skyWashGrid, protrudeGrid, ribbonGrid, skyline, skyConfidence: effectiveSkyConf, skyDrama,
-    featureExits: selectedExits,
+    featureExits: selectedExits, mountainExits, cloudExits, foliageExits,
     presenceAt: (u, v) => sampleGrid(presenceGrid, u, v),
     skyWashAt: (u, v) => sampleGrid(skyWashGrid, u, v),
     protrudeAt: (u, v) => sampleGrid(protrudeGrid, u, v),

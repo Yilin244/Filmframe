@@ -13,6 +13,7 @@ export interface Options{
   profile?:Profile|'both';preset?:string;theme?:string;style?:string;bg?:string;workTitle?:string
   artAccent?:Point;artGuide?:Guide[];progressive?:boolean;editorialMap?:string
   frameNumbers?:string[];frameNo?:string;frameStart?:number;tag?:string;resolvedTag?:string
+  artStyle?:number;artExtend?:number;artBrushScale?:number;artAbstraction?:number;artImpasto?:number;artChroma?:number
 }
 export interface Job extends Options{id:string;sources:string[];members?:Job[]}
 export interface Plan{schemaVersion?:string;output:string;options:Options;jobs:Job[];overlays?:boolean}
@@ -29,10 +30,10 @@ export interface Chapter{chapterGroups:string[];tagRules:TagRule[];selectedGalle
 export type Decoration={kind:string;rect:Rect;alphaBounds?:Rect;scale?:{x:number;y:number};imageIndex:number;text?:string}
 export interface Photo{path:string;name:string;thumb:string;original:string;width:number;height:number;film:boolean;rawBorder:boolean;aspectClass:string;recommendedPreset:string;exif:Record<string,string|number>;subjectInfo:Subject}
 export interface ImportResult{photos:Photo[];warnings:string[];output:string}
-export interface Capabilities{version:string;art:string;editorial:string;fonts:Record<string,string>;schema:{choices:Record<string,string[]>;defaults:Options;formats:string[];guideKinds:Guide['kind'][]};native:{sharp:string;canvas:number};thread:number}
+export interface Capabilities{version:string;art:string;editorial:string;fonts:Record<string,string>;schema:{choices:Record<string,string[]>;defaults:Options;formats:string[];guideKinds:Guide['kind'][];ranges?:Record<string,[number,number]>};native:{sharp:string;canvas:number};thread:number}
 export interface Contract{plan:Plan;editorialMap?:Editorial;planDir?:string}
 export interface Proof extends Contract{letterbox?:boolean;job:Job;profile:Profile;requestId:number;frameStep?:number;maxEdge?:number}
-export interface Geometry{width:number;height:number;photoRects:Rect[];cardRect?:Rect;art?:{painting:Rect;text:Rect;palette?:Swatch[];guide?:Guide[];accent?:Point};editorial?:{items?:Decoration[];warnings?:{code:string;reason:string;requested?:Rect}[];skipped?:{reason:string}[];reasons?:string[]};gear?:Record<GearKind,GearHit>[];fontSources?:Record<string,string>;warnings:string[]}
+export interface Geometry{width:number;height:number;photoRects:Rect[];cardRect?:Rect;art?:{painting:Rect;text:Rect;palette?:Swatch[];guide?:Guide[];accent?:Point;style?:number;extend?:number;recipe?:Record<string,unknown>;extensions?:Array<{kind:string;side:string;reachPx:number;originUv:[number,number]}>};editorial?:{items?:Decoration[];warnings?:{code:string;reason:string;requested?:Rect}[];skipped?:{reason:string}[];reasons?:string[]};gear?:Record<GearKind,GearHit>[];fontSources?:Record<string,string>;warnings:string[]}
 export interface Preview extends Geometry{url:string;requestId:number;elapsedMs:number;sequenceFrames:number[]}
 export interface Asset{width:number;height:number;sha256:string;alphaBounds:Rect;hasAlpha:boolean;warnings:string[];editorialMap?:Editorial}
 export interface Progress{batchId:string;phase:string;completed:number;total:number;cacheHits:number;elapsedMs:number;currentFile?:string;currentJobId?:string;warnings:string[]}

@@ -17,7 +17,7 @@ async function setup(t){
   return {dir,file,job,plan}
 }
 test('共享参数、5 类标注、非法坐标及去私有化',()=>{
-  assert.equal(core.ART_IMPL,'art-4.2')
+  assert.equal(core.ART_IMPL,'art-5.0')
   assert.equal(core.EDITORIAL_IMPL,'editorial-2.0')
   assert.equal(core.getOptionSchema().choices.style.length,5)
   assert.deepEqual(core.defaults.chapterGroups,[])

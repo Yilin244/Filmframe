@@ -4,7 +4,11 @@ import {dimensions} from './layout.mjs'
 export const guideKinds=['focus','water','sky','snow','trees']
 const choices={profile:['both','video','master','art'],preset:['auto',...Object.keys(presets).filter(p=>p!=='cinema_235_matte')],theme:['obsidian','chalk'],style:STYLE_IDS,bg:['solid','blur'],masterCanvas:['auto','16:9'],logoTone:['silver','dark','original'],showMeta:['auto','true','false'],flashFit:['cover','contain'],artEdge:['organic','vignette']}
 export function getOptionSchema(){
-  return {defaults,choices,guideKinds,styles:STYLE_SPECS,formats:['jpg','jpeg','png','tif','tiff','webp'],ranges:{quality:[1,100],frameStart:[0,Number.MAX_SAFE_INTEGER]}}
+  return {defaults,choices,guideKinds,styles:STYLE_SPECS,formats:['jpg','jpeg','png','tif','tiff','webp'],ranges:{
+    quality:[1,100],frameStart:[0,Number.MAX_SAFE_INTEGER],
+    artStyle:[1,5],artExtend:[0,4],artBrushScale:[0.5,2.0],artAbstraction:[0,100],artImpasto:[0,100],artChroma:[0,100],
+    videoScale:[0.5,3.0],maxVideoUpscale:[1.0,4.0],wideThreshold:[1.3,3.5],tallThreshold:[0.3,0.9],concurrency:[1,12]
+  }}
 }
 export function validateHints(guide,accent){
   const unit=n=>Number.isFinite(n)&&n>=0&&n<=1
@@ -15,8 +19,30 @@ export function visualOptions({noExif,...fields}={}){
   if(noExif===true&&fields.withExif===undefined)fields.withExif=false
   return fields
 }
+function parseArtNumber(val,name,lo,hi,integer){
+  if(val===undefined)return undefined
+  if(typeof val!=='number'&&typeof val!=='string')throw Error(name+' 必须为 '+lo+'–'+hi+' 的'+(integer?'整数':'实数'))
+  if(typeof val==='string'){
+    const trimmed=val.trim()
+    if(!trimmed)throw Error(name+' 不能为空或纯空白')
+    if(integer&&trimmed.includes('.'))throw Error(name+' 必须为 '+lo+'–'+hi+' 的整数')
+    val=Number(trimmed)
+  }
+  if(!Number.isFinite(val)||(integer&&!Number.isInteger(val))||val<lo||val>hi){
+    throw Error(name+' 必须为 '+lo+'–'+hi+' 的'+(integer?'整数':'实数'))
+  }
+  return val
+}
 export function checkOptions(opt){
   const o={...defaults,...visualOptions(opt)}
+  if(o.artStyle===undefined)o.artStyle=defaults.artStyle
+  if(o.artExtend===undefined)o.artExtend=defaults.artExtend
+  o.artStyle=parseArtNumber(o.artStyle,'artStyle',1,5,true)
+  o.artExtend=parseArtNumber(o.artExtend,'artExtend',0,4,true)
+  o.artBrushScale=parseArtNumber(o.artBrushScale,'artBrushScale',0.5,2.0,false)
+  o.artAbstraction=parseArtNumber(o.artAbstraction,'artAbstraction',0,100,false)
+  o.artImpasto=parseArtNumber(o.artImpasto,'artImpasto',0,100,false)
+  o.artChroma=parseArtNumber(o.artChroma,'artChroma',0,100,false)
   for(const [key,allowed] of Object.entries(choices))if(!allowed.includes(o[key]))throw Error(key+' 无效 '+o[key])
   for(const key of ['videoScale','wideThreshold','tallThreshold','maxVideoUpscale','videoMaxLongEdge','concurrency','masterMaxEdge']){
     if(o[key]===undefined || key==='masterMaxEdge'&&o[key]==='auto')continue

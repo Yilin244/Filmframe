@@ -7,14 +7,15 @@ import {useProof} from '../store/useProof'
 import {zh,valueLabel} from '../i18n/zh-CN'
 import {SpreadStepBar} from './SpreadStepBar'
 import {ArtAnnotationCanvas,Brushes,type Tool} from './ArtAnnotationCanvas'
-import type {Geometry,Rect,Profile} from '../../../shared/types'
+import {DarkroomSlider} from './Sliders'
+import type {Geometry,Profile} from '../../../shared/types'
 
 function Lines({layout:l}:{layout:Geometry}){
  const list=[l.cardRect,...l.photoRects,l.art?.painting,l.art?.text,...(!l.art?l.editorial?.items?.map(d=>d.rect)||[]:[])]
  return <svg className="lines" preserveAspectRatio="none" viewBox={'0 0 '+l.width+' '+l.height}>
   {list.map((item,i)=>{
     const r=item
-    return r&&r.width?<rect key={i} x={r.x} y={r.y} width={r.width} height={r.height} vectorEffect="non-scaling-stroke" fill="none" stroke={i?'#87d8ff':'#f4be6b'} strokeDasharray="5 4"/>:null
+    return r&&r.width?<rect key={i} x={r.x} y={r.y} width={r.width} height={r.height} vectorEffect="non-scaling-stroke" fill="none" stroke={i?'#4C9AFF':'#E4E4E4'} strokeDasharray="5 4"/>:null
   })}
  </svg>
 }
@@ -49,13 +50,15 @@ export function StageViewport(){
   <div className="dropCard">
    <div className="negative"><Frame size={64} strokeWidth={1}/><ImagePlus size={28}/></div>
    <h1>{s.busy?zh.opening:zh.empty}</h1><p>{zh.emptyHint}</p>
-   <div className="flex gap-2 justify-center my-6"><button className="gold" onClick={run(()=>actions.pick())}><ImagePlus/>{zh.choose}</button><button className="outlineBtn" onClick={run(()=>actions.pick(true))}><FolderOpen/>{zh.chooseFolder}</button></div>
+   <div className="flex gap-2 justify-center my-6"><button className="primaryBtn" onClick={run(()=>actions.pick())}><ImagePlus/>{zh.choose}</button><button className="outlineBtn" onClick={run(()=>actions.pick(true))}><FolderOpen/>{zh.chooseFolder}</button></div>
    <small>{zh.types}</small>
   </div></main>
  const warnings=[...new Set([...(p.dryRunData?.warnings||[]),...(p.previewMeta?.warnings||[])])].filter(w=>!w.includes('长边触及上限')||p.dryRunData?.warnings.includes(w))
+ const zoomPct=Math.min(400,Math.max(10,scale*100))
+ const fitPct=Math.min(400,Math.max(10,fit*100))
  return <main className="stage">
    <div className="tools">
-    <nav className="seg">{profiles.map(v=><button key={v} data-profile={v} aria-label={valueLabel(v)} disabled={v==='art'&&spread} aria-pressed={v===p.activeProfile} onClick={()=>preview({activeProfile:v,viewMode:'preview',letterbox:false})}>{valueLabel(v)}{delivery.includes(v)&&<i className="delivers" aria-hidden="true" title={zh.deliverDot}/>}</button>)}</nav>
+    <nav className="seg">{profiles.map(v=><button key={v} data-profile={v} aria-label={valueLabel(v)} disabled={v==='art'&&spread} aria-pressed={v===p.activeProfile} onClick={()=>preview({activeProfile:v,viewMode:'preview',letterbox:false,...(v==='art'?{inspectorTab:'oil'}:{})})}>{valueLabel(v)}{delivery.includes(v)&&<i className="delivers" aria-hidden="true" title={zh.deliverDot}/>}</button>)}</nav>
     {overview&&<nav className="seg">{[false,true].map(v=><button key={String(v)} aria-pressed={p.letterbox===v} onClick={()=>preview({letterbox:v})}>{v?zh.overview:zh.normal}</button>)}</nav>}
     {p.activeProfile==='art'&&<nav className="seg">{(['preview','annotate'] as const).map(v=><button key={v} aria-pressed={p.viewMode===v} onClick={()=>preview({viewMode:v})}>{v==='preview'?zh.proof:zh.annotate}</button>)}</nav>}
     <div className="flex-1"/>
@@ -67,7 +70,7 @@ export function StageViewport(){
      <button onClick={()=>actions.change({profile:p.activeProfile})}>{zh.switchDelivery}{valueLabel(p.activeProfile)}</button></div>}
    {annotating&&<Brushes tool={tool} choose={choose}/>}
    <div className="viewport" ref={viewport}
-    onWheel={e=>zoom(Math.min(6,Math.max(.04,scale*Math.exp(-e.deltaY*.0015))))}
+    onWheel={e=>zoom(Math.min(4,Math.max(0.1,scale*Math.exp(-e.deltaY*.0015))))}
     onPointerDownCapture={e=>{if(space.current||e.button===1||(!annotating&&p.zoom)){drag.current=[e.clientX-pan[0],e.clientY-pan[1]];e.currentTarget.setPointerCapture(e.pointerId);e.stopPropagation()}}}
     onPointerMove={e=>{if(drag.current)move([e.clientX-drag.current[0],e.clientY-drag.current[1]])}}
     onPointerUp={()=>drag.current=null} onPointerCancel={()=>drag.current=null} onDoubleClick={()=>!annotating&&zoom(0)}>
@@ -76,14 +79,18 @@ export function StageViewport(){
       <img data-testid="proof" src={p.previewUrl} draggable={false}/>
       {p.showGuides&&p.dryRunData&&<Lines layout={p.dryRunData}/>}</>}
     </div>}
-    {(p.loading||s.busy)&&<span className="pulse">{s.busy?zh.opening:zh.loading}</span>}
+    {(p.loading||s.busy)&&<>
+      <div className="stageBar" role="progressbar" aria-label={s.busy?zh.opening:zh.loading}/>
+      <span className="stageLoading">{s.busy?zh.opening:zh.loading}</span>
+    </>}
     {p.error&&<div className="stageError">{p.error}</div>}
    </div>
    {spread&&o.progressive&&<SpreadStepBar count={job.sources.length}/>}
    <div className="statusbar" title={warnings.join(' · ')||zh.move}>
     <span className="mono">{a.width} × {a.height}</span><span className="truncate flex-1">{annotating?(tool==='accent'?zh.point:zh.pick):[a.exif.model,a.exif.focalLength,a.exif.aperture,a.exif.shutter].filter(Boolean).join(' · ')||zh.move}</span>
     {!!warnings.length&&<span className="warn truncate max-w-48"><AlertTriangle/>{warnings[0]}</span>}
-    <span className="mono">{Math.round(scale*100)}%</span><span className="mono">{p.previewMeta?.elapsedMs||'—'} ms</span>
+    <DarkroomSlider fieldKey="stageZoom" label={zh.zoomLabel} value={zoomPct} defaultValue={fitPct} min={10} max={400} step={1} precision={0} unit="%" logarithmic compact onChange={v=>zoom(v/100)} onReset={()=>zoom(0)}/>
+    <span className="mono">{p.previewMeta?.elapsedMs||'—'} ms</span>
    </div>
  </main>
 }

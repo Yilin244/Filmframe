@@ -38,7 +38,7 @@ function GearDialog({close}:{close:()=>void}){
         placeholder={k==='models'||k==='stocks'?zh.aliases:k==='id'?'studio-01':''}/>
     </label>)}
     {error&&<p role="alert" className="warn">{error}</p>}
-    <div className="dialogEnd"><button className="gold" disabled={checking||!input.image||!input.id.trim()} onClick={add}>{zh.register}</button></div>
+    <div className="dialogEnd"><button className="primaryBtn" disabled={checking||!input.image||!input.id.trim()} onClick={add}>{zh.register}</button></div>
    </fieldset>
  </Modal>
 }

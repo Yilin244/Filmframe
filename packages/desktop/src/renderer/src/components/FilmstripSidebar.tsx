@@ -26,7 +26,8 @@ export function FilmstripSidebar(){
      const a=s.photos[j.sources[0]]
      return <button key={j.id} className={'tile '+(s.activeJobId===j.id?'active':'')} aria-pressed={selected.includes(j.id)} data-testid="tile" onClick={e=>actions.select(j.id,e.ctrlKey||e.metaKey,e.shiftKey)}>
        <section>{j.sources.map((f,k)=><img key={k} src={s.photos[f].thumb} loading="lazy"/>)}</section>
-       <div className="truncate"><div className="tileMeta"><b>{j.frameNumbers?.[0]||String(i+1).padStart(2,'0')}</b>{j.sources.length>1?j.sources.length+' '+zh.spread:orientation(a,photoAspect(a,{...s.options,...j}))}{a.film?' · '+zh.film:''}</div>
+       <div className="tileInfo">
+         <div className="tileMeta"><b>{j.frameNumbers?.[0]||String(i+1).padStart(2,'0')}</b><span className="truncate">{j.sources.length>1?j.sources.length+' '+zh.spread:orientation(a,photoAspect(a,{...s.options,...j}))}{a.film?' · '+zh.film:''}</span></div>
          <div className="truncate title" title={a.path}>{j.workTitle||a.name}</div>
          <small>{a.width} × {a.height}</small>
        </div>

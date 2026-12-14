@@ -6,7 +6,15 @@ export const zh={
   discardConfirm:'确认放弃并继续',resetConfirm:'当前工作区有未保存的修改，确定放弃并新建吗？',newWorkspace:'新建工作区',newLabel:'新建',
   previewOnly:'仅预览',still:'交付仍为',switchDelivery:'切换交付为',deliverDot:'交付包含此档',overview:'16:9 全览',normal:'标准展宽',
   hideDate:'隐藏日期（留空，适合胶片扫描件）',autoDate:'自动读取 EXIF',titleHint:'柔白画册自动以宽字距大写排印',sceneBar:'常用装裱场景',
-  scenes:{gate:'胶片片门',album:'柔白画册',oil:'油画明信片',raw:'原厂黑边胶片'},
+  scenes:{gate:'胶片片门',album:'柔白画册',oil:'油画明信片',raw:'原厂黑边'},
+  tabs:{mount:'装裱',oil:'油画',editorial:'画册',delivery:'交付',advanced:'高级'},
+  styleAnchors:['清晰写实','大刀写意'] as const,
+  extendAnchors:['收束框内','破界漫游'] as const,
+  stepUnit:'档',brushTweak:'笔触微调',tweakCustom:'已微调',tweakLinked:'随主档',resetTweaks:'恢复主档联动',
+  doubleClickReset:'双击复位',clickToEdit:'单击输入数值',
+  nonOilPreviewHint:'当前正在预览非油画视图',switchToOilPreview:'切至油画预览',
+  oilSingleOnlyHint:'油画明信片仅支持单图',zoomLabel:'画面缩放',
+  oilNotesBlock:'题跋与标注',oilLayoutBlock:'画布与排版',editorialInfoBlock:'铭牌、帧号与 EXIF',
   checking:'正在校验图片…',chooseGear:'选择器材图',libraryGear:'器材插图库',register:'添加器材',removeGear:'删除器材',gearId:'器材 ID',gearName:'展示名',models:'机身别名',stocks:'卷材别名',aliases:'多个别名用逗号分隔',
   camera:'机身',filmStock:'卷材',emptyGear:'显式留空',detect:'自动识别',identify:'识别依据',unmatched:'未识别',gearPrompt:'在图库登记透明图片，可按别名自动匹配或逐图指定。',
   origin:{map:'映射指定',exif:'EXIF',filename:'文件名',dirname:'目录名',none:'未识别'},
@@ -17,7 +25,7 @@ export const zh={
   status:{idle:'等待导出',running:'正在渲染',done:'已完成',cancelled:'已取消',error:'导出失败'},
   kinds:{focus:'细节保护',water:'水光',sky:'天空',snow:'雪面',trees:'树枝'},
   roles:{shadow:'暗部',mid:'中间调',light:'亮部',accent:'强调色'},
-  labels:{profile:'交付档位',preset:'画面预设',theme:'主题',style:'风格',bg:'背景',videoBase:'视频基准尺寸',videoScale:'超采倍率',quality:'JPEG 品质',masterCanvas:'母版画布',masterMaxEdge:'母版长边上限',wideThreshold:'超宽阈值',tallThreshold:'长竖阈值',maxVideoUpscale:'最大升采倍率',videoMaxLongEdge:'视频长边上限',flashFit:'快闪适配',logo:'自定义标志',logoTone:'标志色调',filmStock:'胶卷名称',filmCameraLabel:'胶片机身铭牌',withExif:'画面显示 EXIF',rawBorder:'原厂黑边直出',preserveIcc:'保留原片 ICC',transparentOuter:'透明外缘',wideAlsoLetterbox:'宽幅另出全览',tallAlsoLetterbox:'竖幅另出全览',frameNo:'帧号',frameStart:'起始编号',tag:'场景标签',showMeta:'显示铭牌',caption:'场景题注',workTitle:'作品题名',artNotes:'题跋',artLocation:'地点',artDate:'日期',artEdge:'油画轮廓',artColorLabels:'印制色名与 HEX',editorialGear:'显示器材插图',progressive:'逐拍显影',concurrency:'并发数',force:'强制重绘',overlays:'输出电影遮罩',selectedGallery:'精选另出画廊',chapterGroups:'章节分组',tagRules:'标签规则'},
+  labels:{profile:'交付档位',preset:'画面预设',theme:'主题',style:'风格',bg:'背景',videoBase:'视频基准尺寸',videoScale:'超采倍率',quality:'JPEG 品质',masterCanvas:'母版画布',masterMaxEdge:'母版长边上限',wideThreshold:'超宽阈值',tallThreshold:'长竖阈值',maxVideoUpscale:'最大升采倍率',videoMaxLongEdge:'视频长边上限',flashFit:'快闪适配',logo:'自定义标志',logoTone:'标志色调',filmStock:'胶卷名称',filmCameraLabel:'胶片机身铭牌',withExif:'画面显示 EXIF',rawBorder:'原厂黑边直出',preserveIcc:'保留原片 ICC',transparentOuter:'透明外缘',wideAlsoLetterbox:'宽幅另出全览',tallAlsoLetterbox:'竖幅另出全览',frameNo:'帧号',frameStart:'起始编号',tag:'场景标签',showMeta:'显示铭牌',caption:'场景题注',workTitle:'作品题名',artStyle:'艺术涂抹强度',artExtend:'景物延展程度',artBrushScale:'笔触尺幅',artAbstraction:'概括想象度',artImpasto:'厚涂浮雕感',artChroma:'颜料浓郁度',artNotes:'题跋',artLocation:'地点',artDate:'日期',artEdge:'油画轮廓',artColorLabels:'印制色名与 HEX',editorialGear:'显示器材插图',progressive:'逐拍显影',concurrency:'并发数',force:'强制重绘',overlays:'输出电影遮罩',selectedGallery:'精选另出画廊',chapterGroups:'章节分组',tagRules:'标签规则'},
   values:{video:'视频',master:'母版',art:'艺术',both:'双档',auto:'自动',none:'隐藏',true:'显示',false:'隐藏',obsidian:'曜黑',chalk:'柔白',solid:'实底',blur:'暗糊',cinema_gate:'胶片片门',floating_mat:'悬浮',museum_mat:'美术馆',editorial_frame:'画册',minimal:'极简',native_frame:'原生装裱',vertical_dark_blur:'竖幅暗糊',gallery_card:'画廊卡片',film_6x7_archive:'胶片归档',flash_montage:'快闪',spread_pair:'跨页',cover:'铺满',contain:'完整',silver:'冷银',dark:'深灰',original:'原色',organic:'自由有机',vignette:'圆角收边'}
 }
 export const valueLabel=(k:string)=>(zh.values as Record<string,string>)[k]||k

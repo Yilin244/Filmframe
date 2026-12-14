@@ -12,6 +12,6 @@ export const defaults = {
   videoBase:'3840x2160', masterCanvas:'auto', masterMaxEdge:'auto',
   wideThreshold:2, tallThreshold:.5625, maxVideoUpscale:1.5, videoMaxLongEdge:24000,
   logo:'auto', logoTone:'silver', showMeta:'auto', flashFit:'contain', withExif:false,
-  preserveIcc:true, rawBorder:false, artEdge:'organic',
+  preserveIcc:true, rawBorder:false, artEdge:'organic', artStyle:3, artExtend:2,
   quality:undefined, frameStart:1, frameNo:'auto', tag:'auto',chapterGroups:[],tagRules:[]
 }

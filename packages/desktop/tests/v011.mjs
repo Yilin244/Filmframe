@@ -9,7 +9,7 @@ import sharp from 'sharp'
 
 const exe=process.argv[2]
 const {app,page,dir,output,photos,dialog,errors,caps}=await launch(exe)
-const folder=path.resolve('../../logs/v011',exe?'packaged':'desktop')
+const folder=path.resolve('../../logs/v020',exe?'packaged':'desktop')
 await fs.mkdir(folder,{recursive:true})
 const snap=async name=>{
   await page.screenshot({path:path.join(folder,name+'.jpg'),type:'jpeg',quality:95})
@@ -17,12 +17,22 @@ const snap=async name=>{
 }
 const button=(name,root=page)=>root.getByRole('button',{name,exact:true})
 const click=(name,root)=>button(name,root).first().click()
+const toolTab=k=>page.locator('[data-tool-tab='+k+']').click()
+const seg=(k,v)=>page.locator('[data-field='+k+'] [data-seg-value="'+v+'"]').click()
+const segVal=k=>page.locator('[data-field='+k+'] [aria-pressed=true]').getAttribute('data-seg-value')
+const sliderNum=async(k,v)=>{
+  await page.locator('[data-slider-value='+k+'] button').click()
+  const inp=field(k)
+  await inp.fill(String(v))
+  await inp.press('Enter')
+}
+const sliderVal=k=>page.locator('[data-slider-value='+k+']').innerText()
 const field=k=>page.locator('#f-'+k)
 const tab=k=>page.locator('[data-profile='+k+']').click()
 const scene=k=>page.locator('[data-scene='+k+']').click()
 const dryError=()=>page.locator('.stageError').count()
 const ready=async()=>{
-  await page.waitForFunction(()=>!document.querySelector('.pulse')&&document.querySelector('[data-testid=proof]')?.naturalWidth>0)
+  await page.waitForFunction(()=>!document.querySelector('.stageLoading')&&document.querySelector('[data-testid=proof]')?.naturalWidth>0)
   assert.equal(await dryError(),0,await page.locator('.stage').innerText())
 }
 const read=async f=>JSON.parse(await fs.readFile(f))
@@ -54,7 +64,7 @@ const cli=(...args)=>JSON.parse(execFileSync(process.execPath,['../cli/bin/filmf
 const report={}
 const pass=(name,info)=>{report[name]=info;console.log('PASS',name,JSON.stringify(info))}
 try{
-  assert.equal(caps.version,'0.1.1')
+  assert.equal(caps.version,'0.2.0')
   const assets=await makeAssets(dir)
   const mask=path.join(dir,'遮罩 # [01]');await fs.mkdir(mask)
   const local=path.join(dir,'湖畔 # [01].jpg')
@@ -98,14 +108,16 @@ try{
     const job={id:'probe',sources:[local],[key]:key==='logo'?assets.logo:assets.fonts}
     await assert.rejects(ctl('dryRun',{job,profile:'master',requestId:1,plan:{output,options:{},jobs:[job]}}),/未授权/)
   }
-  await field('profile').selectOption('both')
+  await toolTab('delivery')
+  await seg('profile','both')
   await field('videoBase').fill('960x540')
-  await field('videoScale').fill('1')
+  await sliderNum('videoScale',1)
   await ready()
   const a=await save('both-before')
   for(const v of ['video','master','art']){
     await tab(v);await ready()
-    assert.equal(await field('profile').inputValue(),'both')
+    if(v==='art')await toolTab('delivery')
+    assert.equal(await segVal('profile'),'both')
     assert.equal(await page.locator('.delivers').count(),2)
     assert.equal(await page.locator('.previewNote').count(),v==='art'?1:0)
   }
@@ -114,8 +126,8 @@ try{
   const both=await run()
   assert.deepEqual(Object.keys(both.outputs).sort(),['master','video'])
   pass('1 profile',{profile:(await read(b)).jobs[0].profile,actual:Object.keys(both.outputs)})
-  await tab('master');await field('profile').selectOption('master')
-  await scene('album')
+  await tab('master');await toolTab('delivery');await seg('profile','master')
+  await toolTab('mount');await scene('album')
   await page.locator('#album-title').fill('Still Waters')
   await dialog(assets.ink);await click('绑定透明 PNG / WebP')
   await page.locator('.bound').waitFor()
@@ -163,9 +175,8 @@ try{
   const albumHash=await hashFile(out.path)
   assert.equal(await hashFile(cliOutput.path),albumHash)
   pass('2 editorial',{albumHash,parts:items.map(i=>i.kind),text:items[1].text,contrasts})
-  await open('铭牌、帧号与 EXIF')
   assert.equal(await field('workTitle').inputValue(),'Still Waters')
-  await scene('oil')
+  await toolTab('mount');await scene('oil')
   await field('workTitle').fill('冬日，湖岸')
   await page.locator('#hideDate').check()
   assert.ok(await field('artDate').isDisabled())
@@ -179,8 +190,8 @@ try{
   const notes='风停了，湖面留住了天光。\n  远岸的雪还没有融化。'
   await field('artNotes').fill(notes)
   await tab('video');await ready();await tab('master');await ready();await tab('art');await ready()
-  assert.equal(await field('profile').inputValue(),'art')
-  await open('油画明信片')
+  await toolTab('delivery');assert.equal(await segVal('profile'),'art')
+  await toolTab('oil')
   await snap('oil')
   const artFile=await save('art-plan')
   const saved=(await read(artFile)).jobs[0]
@@ -190,9 +201,9 @@ try{
   assert.deepEqual(card.art.typesetting.lines.filter(l=>l.kind==='note').map(l=>l.text),notes.split('\n'))
   assert.equal(card.photoScale,1)
   pass('3 art',{title:card.art.title,notes:card.art.notes,date:card.art.date,size:[card.width,card.height],work:card.art.workSize})
-  await field('profile').selectOption('master')
-  await scene('gate')
-  await open('铭牌、帧号与 EXIF')
+  await toolTab('delivery');await seg('profile','master')
+  await toolTab('mount');await scene('gate')
+  await toolTab('editorial')
   await field('withExif').check()
   await dialog(assets.logos);await page.getByTitle('自定义 Logo 目录',{exact:true}).click()
   await ready()
@@ -201,7 +212,7 @@ try{
   await dialog(assets.logo);await click('选择本地文件')
   await ready()
   assert.ok((await run()).outputs.master.logoRect)
-  await open('高级设置')
+  await toolTab('advanced')
   await dialog(assets.fonts);await page.getByTitle('自定义字体目录',{exact:true}).click()
   await page.locator('.fontStatus').getByText('自定义',{exact:true}).waitFor()
   assert.equal(await page.locator('.fontStatus>div').count(),6)
@@ -209,19 +220,21 @@ try{
   await page.getByTitle('清空自定义字体目录').click()
   await page.locator('.fontStatus').getByText('自定义',{exact:true}).waitFor({state:'hidden'})
   pass('4 logo and fonts',{logoRect:withLogo.logoRect})
+  await toolTab('delivery')
   await field('masterMaxEdge').fill('1800')
   await field('masterMaxEdge').fill('')
-  await open('铭牌、帧号与 EXIF')
+  await toolTab('editorial')
   for(const key of ['frameNo','tag']){
     await field(key).fill('TEST');await field(key).fill('');await ready()
   }
-  await field('profile').selectOption('both')
+  await toolTab('delivery')
+  await seg('profile','both')
   await field('videoBase').fill('')
   await ready()
   const cleared=(await read(await save('defaults'))).jobs[0]
   for(const k of ['masterMaxEdge','frameNo','tag','videoBase'])assert.ok(!Object.hasOwn(cleared,k),k)
   pass('6 empty',{errors:await dryError()})
-  await scene('album')
+  await toolTab('mount');await scene('album')
   await page.locator('#gear-camera').selectOption('@auto')
   await ready()
   await page.locator('.evidence').filter({hasText:/EXIF/}).first().waitFor()

@@ -41,7 +41,7 @@ export function MatteDialog({close}:ToolProps){
   </button>)}</section>}
   <div className="dialogEnd">
    {result&&<button onClick={run(()=>api.openPath(output))}><FolderOpen/>{zh.open}</button>}
-   <button className="gold" onClick={render} disabled={busy||!output||!ratio.trim()||!sizes.trim()}>{busy?zh.matteBusy:zh.exportMatte}</button>
+   <button className="primaryBtn" onClick={render} disabled={busy||!output||!ratio.trim()||!sizes.trim()}>{busy?zh.matteBusy:zh.exportMatte}</button>
   </div>
  </Modal>
 }
@@ -73,7 +73,7 @@ export function ChapterDialog({close}:ToolProps){
      <button title={zh.clear} onClick={()=>setRules(rules.filter((_,n)=>n!==i))}><X/></button>
    </div>)}
    {error&&<p className="warn" role="alert">{error}</p>}
-   <div className="dialogEnd"><button className="gold" onClick={apply}><FolderOpen/>{busy?zh.opening:zh.chooseChapter}</button></div>
+   <div className="dialogEnd"><button className="primaryBtn" onClick={apply}><FolderOpen/>{busy?zh.opening:zh.chooseChapter}</button></div>
   </fieldset>
  </Modal>
 }

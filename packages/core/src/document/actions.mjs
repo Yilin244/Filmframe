@@ -61,3 +61,4 @@ export function cleanField(key,value){
   return ['masterMaxEdge','frameNo','tag','videoBase','artDate'].includes(key)&&!value.trim()?undefined:value
 }
 export {numberedJobs} from './frames.mjs'
+export {ART_STYLE_LEVELS,ART_EXTEND_LEVELS,resolveArtRecipe} from './art-presets.mjs'
