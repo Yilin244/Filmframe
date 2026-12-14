@@ -1,0 +1,35 @@
+appId: studio.filmframe.desktop
+productName: FilmFrame Studio
+directories:
+  output: release
+electronDist: ../../node_modules/electron/dist
+npmRebuild: false
+asar: true
+files:
+  - out/**/*
+  - package.json
+  - "!**/node_modules/@filmframe/core/tests/**"
+extraResources:
+  - from: ../../licenses
+    to: licenses
+  - from: ../../NOTICE.md
+    to: NOTICE.md
+  - from: ../../LICENSE
+    to: LICENSE
+asarUnpack:
+  - out/main/render-worker.mjs
+  - out/assets/fonts/**
+  - "**/node_modules/sharp/**"
+  - "**/node_modules/@img/**"
+  - "**/node_modules/@napi-rs/**"
+  - "**/node_modules/@filmframe/core/**"
+  - "**/node_modules/exifr/**"
+  - "**/node_modules/detect-libc/**"
+  - "**/node_modules/semver/**"
+win:
+  target: dir
+  signAndEditExecutable: false
+mac:
+  target: dir
+  identity: null
+  category: public.app-category.photography

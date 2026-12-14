@@ -1,0 +1,17 @@
+{
+  "name": "filmframe-studio",
+  "private": true,
+  "version": "0.1.1",
+  "type": "module",
+  "packageManager": "pnpm@12.3.4",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "pnpm --filter @filmframe/core test && node --test scripts/bridge.test.mjs scripts/documents.test.mjs && pnpm --filter @filmframe/desktop test",
+    "dev": "pnpm --filter @filmframe/desktop dev",
+    "build": "pnpm --filter @filmframe/desktop build",
+    "build:win": "pnpm --filter @filmframe/desktop pack:win",
+    "typecheck": "pnpm --filter @filmframe/desktop typecheck"
+  }
+}

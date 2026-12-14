@@ -1,0 +1,15 @@
+{
+  "source": "d7503741b61f881cc6149dd044c6735d31e5fa0bf9032ba678dcd19f97214732",
+  "master": "0db6d9bde272803ee1d7ec9218c64b78d148ab793afdb919ac2fe94bbb6b8d6c",
+  "art": "d4ab4341a085c40607b27f1c16b54af88c8a2802aa1d69d844c2824786a5fbc2",
+  "seed": 215901133,
+  "workSize": [
+    1199,
+    799
+  ],
+  "gear": [
+    "abstract",
+    "title",
+    "camera"
+  ]
+}

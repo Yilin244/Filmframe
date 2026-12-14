@@ -1,0 +1,10 @@
+packages:
+  - packages/*
+nodeLinker: hoisted
+allowBuilds:
+  sharp: true
+  esbuild: true
+  electron: true
+  electron-winstaller: false
+  pngquant-bin: false
+  app-builder-bin: false

@@ -1,0 +1,412 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import crypto from 'node:crypto'
+import {fileURLToPath,pathToFileURL} from 'node:url'
+import {execFile} from 'node:child_process'
+import {promisify} from 'node:util'
+import sharp from 'sharp'
+import exifr from 'exifr'
+
+const run=promisify(execFile),here=path.dirname(fileURLToPath(import.meta.url)),root=path.dirname(here),cli=path.join(root,'../cli/bin/filmframe.mjs')
+import {scenery} from './scenery.mjs'
+const read=f=>fs.readFile(f,'utf8').then(JSON.parse)
+async function call(...args){
+  const {stdout}=await run(process.execPath,['--import',pathToFileURL(path.join(here,'offline.mjs')).href,cli,...args,'--json'],{cwd:path.dirname(root),windowsHide:true,maxBuffer:12e6})
+  return JSON.parse(stdout)
+}
+async function photo(f,w,h,n=29){
+  await fs.mkdir(path.dirname(f),{recursive:true})
+  await sharp(scenery(n)).resize(w,h,{fit:'cover'}).withMetadata({orientation:1})
+    .withExifMerge({IFD0:{Make:'FUJIFILM',Model:'GFX100 II'},IFD2:{LensModel:'Test 55mm',FocalLength:'55/1',FNumber:'8/1',ExposureTime:'1/250',ISOSpeedRatings:'80',DateTimeOriginal:'2026:12:21 09:42:15'}})
+    .jpeg({quality:92}).toFile(f)
+}
+async function patch(file,x,y,w=8,h=8){
+  return sharp(file,{limitInputPixels:false}).extract({left:x,top:y,width:w,height:h}).removeAlpha().raw().toBuffer()
+}
+async function bordered(f,w,h,band=70){
+  await photo(f,w,h)
+  const inner=await sharp(f).toBuffer(),tmp=f+'.tmp.jpg'
+  await sharp({create:{width:w+2*band,height:h+2*band,channels:3,background:'#000000'}}).composite([{input:inner,left:band,top:band}]).jpeg({quality:92}).toFile(tmp)
+  await fs.rename(tmp,f)
+}
+const meanDiff=(a,b)=>a.reduce((s,v,i)=>s+Math.abs(v-b[i]),0)/a.length
+const sha=async f=>crypto.createHash('sha256').update(await fs.readFile(f)).digest('hex')
+
+test('艺术档 · 照片 1:1 保真、母版并存、画作消融与清单接线',async()=>{
+  const tmp=await fs.mkdtemp(path.join(here,'art-')),f=path.join(tmp,'湖.jpg'),out=path.join(tmp,'out')
+  try{
+    await photo(f,1200,900)
+    const res=await call('render',f,'-o',out,'--profile','art')
+    const [item]=(await read(res.manifest)).items
+    assert.ok(item.outputs.master,'母版必须照常输出')
+    assert.ok(item.outputs.art,'艺术档必须输出')
+    const r=item.outputs.art,m=await sharp(r.path,{limitInputPixels:false}).metadata()
+    assert.deepEqual([m.width,m.height],[r.width,r.height])
+    assert.equal(r.photoScale,1)
+    const p=r.photoRects[0]
+    assert.deepEqual([p.width,p.height],[1200,900],'照片区必须与旋正后原图同尺寸')
+    for(const [x,y] of [[500,400],[40,60],[1100,820]]){
+      const src=await patch(f,x,y),dst=await patch(r.path,x+p.x,y+p.y)
+      assert.ok(meanDiff(src,dst)<6,`照片区像素必须与源图一致 (${x},${y})`)
+    }
+    assert.equal(m.chromaSubsampling,'4:4:4')
+    assert.ok(m.icc)
+    const e=await exifr.parse(r.path,{translateValues:false})
+    assert.deepEqual([e.Orientation,e.ExifImageWidth,e.ExifImageHeight],[1,r.width,r.height])
+    assert.equal(e.Make,'FUJIFILM');assert.equal(e.LensModel,'Test 55mm');assert.equal(e.ISO,80);assert.ok(e.DateTimeOriginal)
+
+    const pa=r.art.painting,tx=r.art.text
+    assert.equal(r.art.layout,'stacked')
+    assert.ok(p.y+p.height<pa.y,'画作在照片下方')
+    assert.ok(pa.y+pa.height<tx.y,'题跋与色卡并列置于页脚')
+    assert.ok(Math.abs(pa.x+pa.width/2-(p.x+p.width/2))<=1,'摄影与画作共用竖向中轴')
+    assert.ok(pa.width<p.width*.75,'油画小于主照片')
+    assert.ok(tx.x+tx.width<=r.width&&tx.y+tx.height<=r.height)
+    assert.ok(tx.height<=r.height*.2,'题跋在常规横幅中占卡片高度不超过两成')
+
+    const paper=await patch(r.path,2,2,8,8)
+    const edge=await patch(r.path,pa.x+1,Math.round(pa.y+pa.height/2),8,8)
+    assert.ok(meanDiff(edge,paper)<16,'画作左缘必须消融回纸底')
+    const core=await sharp(r.path,{limitInputPixels:false}).extract({left:Math.round(pa.x+pa.width*.3),top:Math.round(pa.y+pa.height*.3),width:Math.round(pa.width*.4),height:Math.round(pa.height*.4)}).removeAlpha().raw().toBuffer()
+    const meanOf=a=>[0,1,2].map(ch=>{let s=0;for(let i=ch;i<a.length;i+=3)s+=a[i];return s/(a.length/3)})
+    assert.ok(meanDiff(meanOf(core),meanOf(paper))>18,'画作核心必须有颜料')
+    const lum=[];for(let i=0;i<core.length;i+=3)lum.push(core[i]*.2126+core[i+1]*.7152+core[i+2]*.0722)
+    const avg=lum.reduce((a,b)=>a+b,0)/lum.length
+    assert.ok(Math.sqrt(lum.reduce((a,b)=>a+(b-avg)**2,0)/lum.length)>12,'画作不能是平涂')
+
+    const html=await fs.readFile(res.preview,'utf8')
+    assert.match(html,/Art/)
+    for(const q of Object.values(item.outputs))await fs.access(q.path)
+  }finally{await fs.rm(tmp,{recursive:true,force:true,maxRetries:6,retryDelay:150})}
+})
+
+test('艺术档 · 文字与四色色卡写入清单',async()=>{
+  const tmp=await fs.mkdtemp(path.join(here,'art-')),f=path.join(tmp,'山.jpg'),out=path.join(tmp,'out')
+  try{
+    await photo(f,900,600,30)
+    const res=await call('render',f,'-o',out,'--profile','art','--art-color-labels','--caption','冬日山口','--art-location','帕米尔','--art-notes','栈桥三人')
+    const [item]=(await read(res.manifest)).items,r=item.outputs.art
+    assert.equal(r.art.title,'冬日山口')
+    assert.equal(r.art.location,'帕米尔')
+    assert.equal(r.art.date,'2026-12-21')
+    assert.equal(r.art.notes,'栈桥三人')
+    assert.equal(r.art.palette.length,4)
+    for(const c of r.art.palette){
+      assert.match(c.hex,/^#[0-9A-F]{6}$/i)
+      assert.ok(c.name&&c.name.length>1)
+    }
+    // 色名与色值在缩略预览合并成一行时，原尺寸底栏也能测到墨迹相连。
+    const {x,y,width,height}=r.art.text
+    const paletteStart=Math.round(width*.59),paletteWidth=width-paletteStart
+    const grey=await sharp(r.path).extract({left:x+paletteStart,top:y,width:paletteWidth,height}).toColourspace('b-w').raw().toBuffer()
+    const rows=[]
+    for(let row=Math.floor(height*.47);row<height;row++){
+      let ink=0
+      for(let col=0;col<paletteWidth;col++)if(grey[row*paletteWidth+col]<156)ink++
+      if(ink>=paletteWidth*.025)rows.push(row)
+    }
+    const gaps=rows.slice(1).map((row,i)=>row-rows[i]-1).filter(gap=>gap>0)
+    assert.ok(gaps.length>=2&&gaps.at(-1)>=Math.round(paletteWidth*.016),`色名与色值之间应保留可见空行，实测间距 ${gaps.join(', ')} px`)
+  }finally{await fs.rm(tmp,{recursive:true,force:true,maxRetries:6,retryDelay:150})}
+})
+
+test('艺术档 · 胶片黑边不进画作与色卡',async()=>{
+  const tmp=await fs.mkdtemp(path.join(here,'art-')),f=path.join(tmp,'边.jpg'),out=path.join(tmp,'out')
+  try{
+    await bordered(f,1000,750)
+    const res=await call('render',f,'-o',out,'--profile','art')
+    const [item]=(await read(res.manifest)).items,r=item.outputs.art,pa=r.art.painting
+    assert.deepEqual([r.photoRects[0].width,r.photoRects[0].height],[1140,890],'照片区仍按整张扫描件 1:1')
+    const buf=await sharp(r.path,{limitInputPixels:false}).extract({left:pa.x,top:pa.y,width:pa.width,height:pa.height}).removeAlpha().raw().toBuffer()
+    let dark=0
+    for(let i=0;i<buf.length;i+=3)if(buf[i]*.2126+buf[i+1]*.7152+buf[i+2]*.0722<24)dark++
+    assert.ok(dark/(buf.length/3)<0.05,`画作不得把黑边画进去 (近黑占比 ${(dark/(buf.length/3)).toFixed(3)})`)
+    for(const c of r.art.palette){
+      const v=[1,3,5].map(k=>parseInt(c.hex.slice(k,k+2),16))
+      assert.ok(v[0]*.2126+v[1]*.7152+v[2]*.0722>30,`色卡不得被黑边污染 (${c.hex})`)
+    }
+  }finally{await fs.rm(tmp,{recursive:true,force:true,maxRetries:6,retryDelay:150})}
+})
+
+test('艺术档 · 取景框按原图分辨率收净残留黑边',async()=>{
+  const tmp=await fs.mkdtemp(path.join(here,'art-')),f=path.join(tmp,'残.jpg'),out=path.join(tmp,'out')
+  try{
+    await bordered(f,1000,750)
+    const res=await call('render',f,'-o',out,'--profile','art')
+    const [item]=(await read(res.manifest)).items,crop=item.outputs.art.art.subject
+    assert.ok(crop,'必须取景')
+    const full=await sharp(f,{limitInputPixels:false}).rotate().removeAlpha().greyscale().raw().toBuffer()
+    const W=1140,H=890
+    const darkFlat=v=>{const s=[...v].sort((a,b)=>a-b),n=s.length;return s[Math.floor(n*.75)]-s[Math.floor(n*.25)]<26&&s[n>>1]<48}
+    const row=y=>darkFlat(full.subarray(y*W,y*W+W))
+    const col=x=>{const v=Buffer.alloc(H);for(let y=0;y<H;y++)v[y]=full[y*W+x];return darkFlat(v)}
+    assert.equal(col(crop.left),false,'取景框左缘不得残留黑边')
+    assert.equal(row(crop.top),false,'取景框上缘不得残留黑边')
+    assert.equal(col(crop.left+crop.width-1),false,'取景框右缘不得残留黑边')
+    assert.equal(row(crop.top+crop.height-1),false,'取景框下缘不得残留黑边')
+    const step=Math.ceil(1140/320)
+    assert.ok(Math.abs(crop.left-70)<=step&&Math.abs(crop.top-70)<=step,'取景框左/上不得偏离内容区超过一个缩略像素')
+    assert.ok(Math.abs(crop.left+crop.width-1070)<=step&&Math.abs(crop.top+crop.height-820)<=step,'取景框右/下不得偏离内容区超过一个缩略像素')
+  }finally{await fs.rm(tmp,{recursive:true,force:true,maxRetries:6,retryDelay:150})}
+})
+
+test('艺术档 · 邻帧条包在黑边外侧时仍取到画作取景',async()=>{
+  const tmp=await fs.mkdtemp(path.join(here,'art-')),f=path.join(tmp,'邻.jpg'),out=path.join(tmp,'out')
+  try{
+    await photo(f,1000,750)
+    const band=70,strip=40,w=1000+2*band,h=750+2*band+2*strip
+    const neighbour=await sharp(scenery(30)).resize(1000,strip,{fit:'cover'}).png().toBuffer()
+    const inner=await sharp(f).toBuffer(),tmpFile=f+'.tmp.jpg'
+    await sharp({create:{width:w,height:h,channels:3,background:'#000000'}})
+      .composite([{input:neighbour,left:band,top:0},{input:neighbour,left:band,top:h-strip},{input:inner,left:band,top:band+strip}])
+      .jpeg({quality:92}).toFile(tmpFile)
+    await fs.rename(tmpFile,f)
+    const res=await call('render',f,'-o',out,'--profile','art')
+    const [item]=(await read(res.manifest)).items,r=item.outputs.art,pa=r.art.painting
+    assert.ok(r.art.subject,'黑边在邻帧条内侧时仍要取景')
+    assert.deepEqual([r.photoRects[0].width,r.photoRects[0].height],[w,h],'照片区仍按整张扫描件 1:1')
+    const buf=await sharp(r.path,{limitInputPixels:false}).extract({left:pa.x,top:pa.y,width:pa.width,height:pa.height}).removeAlpha().raw().toBuffer()
+    let dark=0
+    for(let i=0;i<buf.length;i+=3)if(buf[i]*.2126+buf[i+1]*.7152+buf[i+2]*.0722<24)dark++
+    assert.ok(dark/(buf.length/3)<0.05,`画作不得把黑边画进去 (近黑占比 ${(dark/(buf.length/3)).toFixed(3)})`)
+  }finally{await fs.rm(tmp,{recursive:true,force:true,maxRetries:6,retryDelay:150})}
+})
+
+test('艺术档 · 越过两段黑边之间的片边字样取景',async()=>{
+  const tmp=await fs.mkdtemp(path.join(here,'art-')),f=path.join(tmp,'片边.jpg'),out=path.join(tmp,'out')
+  try{
+    await photo(f,950,680)
+    const inner=await fs.readFile(f)
+    const width=1090,top=105,height=top+680+70
+    const label=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="950" height="31"><rect width="950" height="31" fill="#c18950"/><path d="M10 5h180v20H10zM350 5h210v20H350zM710 5h180v20H710z" fill="#24201a"/></svg>')
+    const scan=await sharp({create:{width,height,channels:3,background:'#080808'}})
+      .composite([{input:label,left:70,top:13},{input:inner,left:70,top}])
+      .jpeg({quality:95}).toBuffer()
+    await fs.writeFile(f,scan)
+    const result=await call('render',f,'-o',out,'--profile','art')
+    const art=(await read(result.manifest)).items[0].outputs.art
+    assert.ok(Math.abs(art.art.subject.top-top)<=5,`画作取景应从内侧黑边后开始，实测 y=${art.art.subject.top}`)
+    assert.deepEqual([art.photoRects[0].width,art.photoRects[0].height],[width,height])
+  }finally{await fs.rm(tmp,{recursive:true,force:true,maxRetries:6,retryDelay:150})}
+})
+
+test('艺术档 · 显式空日期不回落到 EXIF',async()=>{
+  const tmp=await fs.mkdtemp(path.join(here,'art-')),f=path.join(tmp,'空.jpg'),out=path.join(tmp,'out')
+  try{
+    await photo(f,900,600)
+    const res=await call('render',f,'-o',out,'--profile','art','--art-date','')
+    const [item]=(await read(res.manifest)).items
+    assert.equal(item.outputs.art.art.date,'','显式空日期即不写日期')
+  }finally{await fs.rm(tmp,{recursive:true,force:true,maxRetries:6,retryDelay:150})}
+})
+
+test('艺术档 · 纸边对称且卡片至少为照片宽的 1.30 倍',async()=>{
+  const tmp=await fs.mkdtemp(path.join(here,'art-')),f=path.join(tmp,'宽.jpg'),out=path.join(tmp,'out')
+  try{
+    await photo(f,1200,900)
+    const res=await call('render',f,'-o',out,'--profile','art')
+    const [item]=(await read(res.manifest)).items,r=item.outputs.art,p=r.photoRects[0],pa=r.art.painting
+    assert.ok(r.width/p.width>=1.30,`卡片宽 / 照片宽实测 ${r.width/p.width}`)
+    assert.ok(Math.abs(p.x-(r.width-p.x-p.width))<=1,'主照片横向居中')
+    assert.ok(pa.x>=Math.round(r.width*.03),`画作不得贴到画纸边缘（实测左缘 ${pa.x} / 画纸宽 ${r.width}）`)
+    const edge=await patch(r.path,5,Math.round(r.height*.4),16,24)
+    const inner=await patch(r.path,Math.round(r.width*.103),Math.round(r.height*.4),16,24)
+    const mean=(data,channel)=>{
+      let sum=0
+      for(let i=channel;i<data.length;i+=3)sum+=data[i]
+      return sum/(data.length/3)
+    }
+    const warmth=mean(inner,0)-mean(inner,2)
+    assert.ok(warmth>=20&&warmth<=37,`留白为暖象牙纸，实测红蓝差 ${warmth.toFixed(2)}`)
+    assert.ok(mean(inner,1)-mean(edge,1)>2,'纸边略旧，页心保持明亮')
+  }finally{await fs.rm(tmp,{recursive:true,force:true,maxRetries:6,retryDelay:150})}
+})
+
+test('艺术档 · 高像素宽幅直接在落版矩形内绘制油画',async()=>{
+  const tmp=await fs.mkdtemp(path.join(here,'art-')),f=path.join(tmp,'清.jpg'),out=path.join(tmp,'out')
+  try{
+    await photo(f,9000,2200)
+    const res=await call('render',f,'-o',out,'--profile','art')
+    const [item]=(await read(res.manifest)).items,r=item.outputs.art,pa=r.art.painting
+    assert.equal(r.art.layout,'side-by-side','超宽图以并排底栏节省纵向空间')
+    assert.ok(pa.x+pa.width<r.art.text.x&&pa.y+pa.height>r.art.text.y)
+    assert.deepEqual(r.art.workSize,[pa.width,pa.height],'实际笔触栅格与纸上矩形像素相等')
+    assert.ok(pa.width>4800,'高像素素材保留超出旧绘制上限的画幅')
+  }finally{await fs.rm(tmp,{recursive:true,force:true,maxRetries:6,retryDelay:150})}
+})
+
+test('艺术档 · 母版与单独母版档逐字节一致',async()=>{
+  const tmp=await fs.mkdtemp(path.join(here,'art-')),f=path.join(tmp,'母.jpg')
+  try{
+    await photo(f,1000,750)
+    const a=await call('render',f,'-o',path.join(tmp,'art'),'--profile','art')
+    const m=await call('render',f,'-o',path.join(tmp,'master'),'--profile','master')
+    const ma=(await read(a.manifest)).items[0].outputs.master,mm=(await read(m.manifest)).items[0].outputs.master
+    assert.deepEqual([ma.width,ma.height],[mm.width,mm.height])
+    assert.equal(await sha(ma.path),await sha(mm.path),'艺术档的母版必须与单独母版档完全一致')
+  }finally{await fs.rm(tmp,{recursive:true,force:true,maxRetries:6,retryDelay:150})}
+})
+
+test('艺术档 · 触及长边上限才缩放照片且保持比例',async()=>{
+  const tmp=await fs.mkdtemp(path.join(here,'art-')),f=path.join(tmp,'竖.jpg'),out=path.join(tmp,'out')
+  try{
+    await photo(f,703,1201)
+    const args=['render',f,'-o',out,'--profile','art','--master-max-edge','1000']
+    const preview=(await call(...args,'--dry-run')).jobs[0].art
+    const res=await call(...args)
+    const r=(await read(res.manifest)).items[0].outputs.art,p=r.photoRects[0]
+    const {painting,text}=r.art
+    assert.deepEqual([r.width,r.height,p],[preview.width,preview.height,preview.photo])
+    assert.equal(r.art.layout,'side-by-side','竖图油画和题跋共享一排')
+    assert.ok(p.y+p.height<Math.min(painting.y,text.y))
+    assert.ok(painting.x+painting.width<text.x&&painting.y+painting.height>text.y)
+    assert.equal(Math.max(r.width,r.height),1000)
+    assert.ok(r.photoScale<1)
+    assert.ok(Math.abs(p.height-p.width*1201/703)<=1)
+    assert.match(r.warnings.join(' '),/照片等比缩放/)
+  }finally{await fs.rm(tmp,{recursive:true,force:true,maxRetries:6,retryDelay:150})}
+})
+
+test('艺术档 · 旋正后保留源 RGB ICC 与色彩',async t=>{
+  const tmp=await fs.mkdtemp(path.join(here,'art-'))
+  try{
+    const adobe=path.join(process.env.WINDIR||'.','System32/spool/drivers/color/AdobeRGB1998.icc')
+    const profiles=[['srgb','srgb'],['p3','p3']]
+    if(await fs.access(adobe).then(()=>true,()=>false))profiles.push(['adobe',adobe])
+    else t.diagnostic('本机无 Adobe RGB ICC，已检查 sRGB 和 Display P3')
+    for(const [name,icc] of profiles){
+      const f=path.join(tmp,name+'.jpg'),out=path.join(tmp,name)
+      await sharp(scenery(29)).resize(640,436).withMetadata({orientation:6})
+        .withIccProfile(icc).jpeg({quality:98,chromaSubsampling:'4:4:4'}).toFile(f)
+      const res=await call('render',f,'-o',out,'--profile','art')
+      const r=(await read(res.manifest)).items[0].outputs.art,p=r.photoRects[0]
+      const [input,output]=await Promise.all([sharp(f).metadata(),sharp(r.path).metadata()])
+      assert.ok(input.icc,`${name} 测试源图必须嵌入 ICC`)
+      assert.ok(output.icc?.equals(input.icc),`${name} 源 ICC 必须原样嵌入`)
+      assert.equal(output.orientation,1)
+      assert.deepEqual([p.width,p.height],[436,640])
+      const inputRaw=await sharp(f,{ignoreIcc:true}).rotate()
+        .extract({left:60,top:70,width:140,height:160}).raw().toBuffer()
+      const outputRaw=await sharp(r.path,{ignoreIcc:true})
+        .extract({left:p.x+60,top:p.y+70,width:140,height:160}).raw().toBuffer()
+      assert.ok(meanDiff(inputRaw,outputRaw)<3,`${name} 照片区通道值保真`)
+    }
+  }finally{await fs.rm(tmp,{recursive:true,force:true,maxRetries:6,retryDelay:150})}
+})
+
+test('艺术档 · 母版画册与卡片共存，单个抽象素材变动定向失效缓存',async()=>{
+  const tmp=await fs.mkdtemp(path.join(here,'art-'))
+  try{
+    const source=path.join(tmp,'src'),plan=path.join(tmp,'plan.json'),map=path.join(tmp,'map.json')
+    const out=path.join(tmp,'out')
+    const paint=(f,fill)=>sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="760" height="250"><rect x="20" y="45" width="720" height="150" fill="${fill}"/></svg>`)).png().toFile(f)
+    const photos={}
+    for(const [name,fill] of [['one','#2c92b8'],['two','#c0563a']]){
+      const f=path.join(source,name+'.jpg'),image=name+'.png'
+      await photo(f,1000,730)
+      await paint(path.join(tmp,image),fill)
+      photos[name+'.jpg']={abstract:{image,title:name,sourceSha256:await sha(f)}}
+    }
+    await fs.writeFile(map,JSON.stringify({schemaVersion:'1.0',sourceRoot:'src',photos}))
+    await call('plan',source,'-o',plan,'--profile','art','--theme','chalk','--style','minimal','--editorial-map',map)
+    const runPlan=()=>call('execute',plan,'-o',out,'--profile','art')
+    const result=await runPlan()
+    assert.deepEqual([result.rendered,result.cacheHits],[2,0])
+    const before=(await read(result.manifest)).items
+    for(const item of before){
+      assert.ok(item.outputs.art?.path)
+      assert.equal(item.outputs.video,undefined)
+      assert.ok(item.outputs.master.editorial.items.some(i=>i.kind==='abstract'))
+    }
+    const masters=await call('execute',plan,'-o',path.join(tmp,'master'),'--profile','master')
+    const original=(await read(masters.manifest)).items
+    for(const [index,item] of before.entries()){
+      assert.equal(await sha(item.outputs.master.path),await sha(original[index].outputs.master.path))
+    }
+    const cached=await runPlan()
+    assert.deepEqual([cached.rendered,cached.cacheHits],[0,2])
+    await paint(path.join(tmp,'two.png'),'#3a7d44')
+    const changed=await runPlan()
+    assert.deepEqual([changed.rendered,changed.cacheHits],[1,1])
+    const after=(await read(changed.manifest)).items
+    for(const [index,item] of after.entries()){
+      const unchanged=item.sources[0].endsWith('one.jpg')
+      assert.equal(await sha(item.outputs.master.path)===await sha(before[index].outputs.master.path),unchanged)
+      assert.equal(await sha(item.outputs.art.path),await sha(before[index].outputs.art.path))
+    }
+  }finally{await fs.rm(tmp,{recursive:true,force:true,maxRetries:6,retryDelay:150})}
+})
+
+test('默认双档工作流不受影响',async()=>{
+  const tmp=await fs.mkdtemp(path.join(here,'art-')),f=path.join(tmp,'林.jpg'),out=path.join(tmp,'out')
+  try{
+    await photo(f,900,600)
+    const res=await call('render',f,'-o',out)
+    const [item]=(await read(res.manifest)).items
+    assert.ok(item.outputs.video);assert.ok(item.outputs.master)
+    assert.equal(item.outputs.art,undefined)
+    assert.deepEqual([item.outputs.video.width,item.outputs.video.height],[5760,3240])
+  }finally{await fs.rm(tmp,{recursive:true,force:true,maxRetries:6,retryDelay:150})}
+})
+
+test('艺术档 · dry-run 只给几何不落盘',async()=>{
+  const tmp=await fs.mkdtemp(path.join(here,'art-')),f=path.join(tmp,'雪.jpg'),out=path.join(tmp,'out')
+  try{
+    await photo(f,1000,750)
+    const plan=await call('render',f,'-o',out,'--profile','art','--dry-run')
+    const job=plan.jobs[0]
+    assert.ok(job.art,'dry-run 需给出艺术档几何')
+    assert.ok(job.art.width>1000&&job.art.height>750)
+    assert.deepEqual([job.art.photo.width,job.art.photo.height],[1000,750])
+    await assert.rejects(fs.access(path.join(out,'rendered-manifest.json')))
+  }finally{await fs.rm(tmp,{recursive:true,force:true,maxRetries:6,retryDelay:150})}
+})
+
+test('艺术档 · 默认有机自由轮廓（山尖破出淡天、河流外伸、可切回 vignette 且确定性复现）',async()=>{
+  const tmp=await fs.mkdtemp(path.join(here,'art-')),f=path.join(tmp,'山水.png'),outOrg=path.join(tmp,'org'),outOrg2=path.join(tmp,'org2'),outVig=path.join(tmp,'vig')
+  try{
+    // 合成蓝天 + 居中尖耸雪峰 + 暖褐草滩 + 伸向左下角的蜿蜒蓝河
+    const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900">
+      <defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2e6da8"/><stop offset="100%" stop-color="#a8cde8"/></linearGradient></defs>
+      <rect width="1200" height="520" fill="url(#sky)"/>
+      <rect y="500" width="1200" height="400" fill="#8b6239"/>
+      <polygon points="180,520 600,150 1020,520" fill="#4e3727"/>
+      <polygon points="565,186 600,150 650,206 605,212" fill="#dce5ec"/>
+      <path d="M620,540 C520,620 430,660 280,740 C160,805 90,855 25,895" fill="none" stroke="#1b7ca8" stroke-width="58" stroke-linecap="round"/>
+      <path d="M620,540 C520,620 430,660 280,740 C160,805 90,855 25,895" fill="none" stroke="#76c5e6" stroke-width="18" stroke-linecap="round"/>
+    </svg>`
+    await sharp(Buffer.from(svg)).png().toFile(f)
+    const r1=await call('render',f,'-o',outOrg,'--profile','art')
+    const r2=await call('render',f,'-o',outOrg2,'--profile','art')
+    const rv=await call('render',f,'-o',outVig,'--profile','art','--art-edge','vignette')
+    const a1=(await read(r1.manifest)).items[0].outputs.art
+    const a2=(await read(r2.manifest)).items[0].outputs.art
+    const av=(await read(rv.manifest)).items[0].outputs.art
+    assert.equal(a1.art.impl,'art-4.2')
+    assert.equal(a1.art.edge,'organic')
+    assert.ok(a1.art.bleed&&a1.art.bleed.left>0&&a1.art.bleed.bottom>0,'有机模式应记录安全纸面缓冲带')
+    assert.equal(await sha(a1.path),await sha(a2.path),'同输入有机轮廓冷绘必须完全确定性复现')
+    assert.equal(av.art.edge,'vignette')
+    assert.deepEqual(av.art.bleed,{left:0,right:0,top:0,bottom:0})
+
+    const pa=a1.art.painting
+    const paper=await patch(a1.path,2,2,24,24)
+    // 山尖区域（x=50%, y=27%）颜料色差应显著高于左右高空角落（x=10%/86%, y=16%）
+    const peak=await patch(a1.path,Math.round(pa.x+pa.width*.48),Math.round(pa.y+pa.height*.27),24,24)
+    const skyL=await patch(a1.path,Math.round(pa.x+pa.width*.10),Math.round(pa.y+pa.height*.16),24,24)
+    const skyR=await patch(a1.path,Math.round(pa.x+pa.width*.86),Math.round(pa.y+pa.height*.16),24,24)
+    assert.ok(meanDiff(peak,paper)>meanDiff(skyL,paper)+35&&meanDiff(peak,paper)>meanDiff(skyR,paper)+35,
+      `山尖必须明显冲破两侧淡天 (peak=${meanDiff(peak,paper).toFixed(1)}, skyL=${meanDiff(skyL,paper).toFixed(1)}, skyR=${meanDiff(skyR,paper).toFixed(1)})`)
+
+    // 主体右下角仍保留饱满画面内容（不再过度挖空损失），同时左下河流向外延展突破底边缓冲带
+    const bodyBR=await patch(a1.path,Math.round(pa.x+pa.width*.80),Math.round(pa.y+pa.height*.82),24,24)
+    assert.ok(meanDiff(bodyBR,paper)>30,`主体右下前景应保留饱满画面内容 (bodyBR=${meanDiff(bodyBR,paper).toFixed(1)})`)
+    const riverOut=await patch(a1.path,Math.round(pa.x+pa.width*.03),Math.round(pa.y+pa.height+2),24,16)
+    const emptyOut=await patch(a1.path,Math.round(pa.x+pa.width*.84),Math.round(pa.y+pa.height+2),24,16)
+    const paperOut=await patch(a1.path,2,2,24,16)
+    assert.ok(meanDiff(riverOut,paperOut)>meanDiff(emptyOut,paperOut)+15,
+      `左下蜿蜒河流应顺势延展至底边纸面缓冲带 (riverOut=${meanDiff(riverOut,paperOut).toFixed(1)}, emptyOut=${meanDiff(emptyOut,paperOut).toFixed(1)})`)
+  }finally{await fs.rm(tmp,{recursive:true,force:true,maxRetries:6,retryDelay:150})}
+})

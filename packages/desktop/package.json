@@ -1,0 +1,44 @@
+{
+  "name": "@filmframe/desktop",
+  "version": "0.1.1",
+  "description": "FilmFrame Studio · 本地摄影暗房",
+  "author": "FilmFrame contributors",
+  "private": true,
+  "main": "out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && electron-vite build",
+    "test": "node --test tests/worker.test.mjs",
+    "test:dev": "node tests/dev.mjs",
+    "test:e2e": "node tests/e2e.mjs",
+    "test:v011": "node tests/v011.mjs",
+    "test:experience": "node tests/experience.mjs",
+    "test:ipc": "node tests/ipc.mjs",
+    "test:drop": "node tests/drop.mjs",
+    "verify:win": "node tests/verify-win.mjs",
+    "pack:win": "pnpm run build && electron-builder --win --x64 --dir --publish never",
+    "pack:mac": "pnpm run build && electron-builder --mac --dir --publish never"
+  },
+  "dependencies": {
+    "@filmframe/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "@types/react": "19.2.7",
+    "@types/react-dom": "19.2.3",
+    "@vitejs/plugin-react": "5.1.1",
+    "@tailwindcss/vite": "4.1.18",
+    "tailwindcss": "4.1.18",
+    "electron": "40.0.0",
+    "electron-builder": "26.18.0",
+    "electron-vite": "5.0.0",
+    "typescript": "5.9.3",
+    "vite": "7.3.1",
+    "zustand": "5.0.9",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "playwright-core": "1.57.0",
+    "lucide-react": "0.562.0"
+  }
+}
